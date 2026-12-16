@@ -10,13 +10,17 @@ import kotlinx.coroutines.launch
 
 /**
  * "Désactiver" in the notification and the widget's buttons send the level to Somfy; a swiped-away
- * notification is put back while the alarm is on.
+ * notification is put back while the alarm is on; "Pause" on the reminder notification snoozes it.
  */
 class ActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == ACTION_REPOST) {
             // Swiped away while armed or in night mode: it comes straight back.
             Notifications.show(context, (context.applicationContext as CerbereApp).alarm.state.value)
+            return
+        }
+        if (intent.action == ACTION_SNOOZE) {
+            Reminder.snooze(context, intent.getIntExtra(EXTRA_MINUTES, 60))
             return
         }
         val level = Level.of(intent.getStringExtra(EXTRA_LEVEL)) ?: return
@@ -35,7 +39,15 @@ class ActionReceiver : BroadcastReceiver() {
     companion object {
         private const val ACTION = "app.cerbere.action.SET_LEVEL"
         private const val ACTION_REPOST = "app.cerbere.action.REPOST"
+        private const val ACTION_SNOOZE = "app.cerbere.action.SNOOZE"
         private const val EXTRA_LEVEL = "level"
+        private const val EXTRA_MINUTES = "minutes"
+
+        fun snooze(context: Context, minutes: Int): PendingIntent = PendingIntent.getBroadcast(
+            context, 20 + minutes,
+            Intent(context, ActionReceiver::class.java).setAction(ACTION_SNOOZE).putExtra(EXTRA_MINUTES, minutes),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
 
         fun repost(context: Context): PendingIntent = PendingIntent.getBroadcast(
             context, 10, Intent(context, ActionReceiver::class.java).setAction(ACTION_REPOST), PendingIntent.FLAG_IMMUTABLE,

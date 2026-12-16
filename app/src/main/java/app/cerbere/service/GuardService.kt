@@ -52,7 +52,7 @@ class GuardService : Service() {
 
     private val unlocked = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (app.alarm.state.value.level == Level.PARTIAL && Reminder.enabled(context)) Reminder.show(context)
+            if (app.alarm.state.value.level == Level.PARTIAL && Reminder.due(context)) Reminder.show(context)
         }
     }
 
@@ -85,6 +85,10 @@ class GuardService : Service() {
             }
         }
         scope.launch { connect() }
+        // A pause covers this night only: once night mode ends, the next one prompts again.
+        scope.launch {
+            app.alarm.state.collect { if (it.level != null && it.level != Level.PARTIAL) Reminder.clearSnooze(this@GuardService) }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

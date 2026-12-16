@@ -9,10 +9,12 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,11 +51,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.cerbere.CerbereApp
+import app.cerbere.service.Reminder as Prompt
 import app.cerbere.somfy.Level
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Full-screen prompt shown at unlock while night mode is on: disarm in one tap, or keep it. */
+/** Full-screen prompt shown at unlock while night mode is on: disarm in one tap, keep it, or pause the prompt for a while. */
 class ReminderActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,6 +84,10 @@ class ReminderActivity : ComponentActivity() {
                         }
                     },
                     onKeep = ::finish,
+                    onSnooze = { minutes ->
+                        Prompt.snooze(this@ReminderActivity, minutes)
+                        finish()
+                    },
                 )
             }
         }
@@ -87,7 +95,14 @@ class ReminderActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Reminder(sending: Boolean, done: Boolean, error: String?, onDisarm: () -> Unit, onKeep: () -> Unit) {
+private fun Reminder(
+    sending: Boolean,
+    done: Boolean,
+    error: String?,
+    onDisarm: () -> Unit,
+    onKeep: () -> Unit,
+    onSnooze: (Int) -> Unit,
+) {
     val (top, bottom) = levelColors(if (done) Level.DISARMED else Level.PARTIAL)
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
         1f, 1.12f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "scale",
@@ -124,7 +139,20 @@ private fun Reminder(sending: Boolean, done: Boolean, error: String?, onDisarm: 
                     if (sending) CircularProgressIndicator(Modifier.size(24.dp), color = bottom, strokeWidth = 3.dp)
                     else Text("Désactiver l'alarme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
+                Spacer(Modifier.height(20.dp))
+                Text("Ne plus me demander pendant", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Prompt.SNOOZES.forEach { minutes ->
+                        OutlinedButton(
+                            onClick = { onSnooze(minutes) },
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        ) { Text(Prompt.snoozeLabel(minutes), fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
                 TextButton(onClick = onKeep) { Text("Garder le mode nuit", color = Color.White) }
             }
         }

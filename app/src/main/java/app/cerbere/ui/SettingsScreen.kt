@@ -54,6 +54,7 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
     var reminder by remember { mutableStateOf(Reminder.enabled(context)) }
+    var snoozedUntil by remember(tick) { mutableStateOf(Reminder.snoozedUntil(context)) }
     val overlayOk = remember(tick) { Reminder.canShowFullScreen(context) }
     val offHidden = remember(tick) { Notifications.offHidden(context) }
     val batteryOk = remember(tick) {
@@ -85,6 +86,13 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
                         else "Sans « affichage par-dessus les autres applis », le rappel arrive en notification.",
                     )
                     if (!overlayOk) OutlinedButton(onClick = { context.startActivity(Reminder.overlaySettings(context)) }) { Text("Autoriser le plein écran") }
+                    if (snoozedUntil > 0) {
+                        val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(snoozedUntil))
+                        SettingsHint("En pause jusqu'à $time.")
+                        OutlinedButton(onClick = { Reminder.clearSnooze(context); snoozedUntil = 0 }) { Text("Reprendre maintenant") }
+                    } else {
+                        SettingsHint("Le rappel propose une pause de 30 min, 1 h ou 2 h, le temps d'utiliser le téléphone. Elle s'arrête dès que le mode nuit est désactivé.")
+                    }
                 }
                 SettingsHint("Tant que le mode nuit est activé, une notification reste affichée avec un bouton « Désactiver ».")
             }

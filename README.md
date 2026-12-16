@@ -10,7 +10,8 @@ app suite (Synchrotron, Griffonote, Ecoutify, Météorite): same look, same upda
   lights up in its color.
 - **Night mode is never forgotten**: while the alarm is armed or in night mode, a notification
   stays (put back if swiped away) with a "Désactiver" button, and every time the phone is unlocked a full-screen prompt asks to disarm (needs "display
-  over other apps"; without it the prompt comes as a notification). It can be turned off in Settings.
+  over other apps"; without it the prompt comes as a notification). It can be turned off in Settings. The prompt can
+  be paused for 30 min, 1 h or 2 h while using the phone in the evening; the pause ends when night mode does.
 - **Live**: changes made anywhere (keypad, Somfy's app, another phone) show within a second.
 
 ## In the car (Android Auto)
