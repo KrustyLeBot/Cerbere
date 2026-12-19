@@ -22,7 +22,9 @@ every request, plus the bridge's HTTP Basic login. Settings → Caméras holds t
 (Keystore-encrypted); camera credentials stay on the bridge. Clips play straight from the server (MP4, Range) and the
 live view is the bridge's fragmented MP4 stream, always `stream=main` (full quality, never a silent switch to `sub`),
 both through Media3/ExoPlayer with small buffers. Pinch to zoom, camera button saves the frame to Pictures/Cerbere, mic button talks through the camera's speaker
-(WebSocket `/api/cameras/{id}/talk`, PCM 16-bit mono 16 kHz, `camera/Talk.kt`). API (`camera/BridgeApi.kt`, reference in the bridge's
+(WebSocket `/api/cameras/{id}/talk`, PCM 16-bit mono 16 kHz, `camera/Talk.kt`). Once the picture is there, the live view
+reads `/api/cameras/{id}/controls` and shows what the camera has: light on/off, pan/tilt arrows (move while pressed),
+saved positions, default position and routines (`camera/LiveControls.kt`, POST `/api/cameras/{id}/{ptz|light|preset|patrol|guard}`). API (`camera/BridgeApi.kt`, reference in the bridge's
 README): `GET /api/cameras`, `/api/cameras/{id}/events`, `/media/<path>` (Range), `/api/cameras/{id}/live.mp4?stream=main|sub`.
 
 ## In the car (Android Auto)

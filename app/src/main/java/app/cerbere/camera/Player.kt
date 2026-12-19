@@ -170,6 +170,9 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
         } else askMic.launch(Manifest.permission.RECORD_AUDIO)
     }
 
+    // Light, arrows, positions: only in the live view, once the picture is there (the camera is awake then).
+    val controls = (playing as? Playing.LivePlay)?.let { rememberLiveControls(api, it.camera.id, ready = firstFrame != null) }
+
     // Apply zoom and pan to the video surface only, so the clip controls stay put.
     LaunchedEffect(view, scale, offset) {
         view?.videoSurfaceView?.apply { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
@@ -212,16 +215,22 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
                 firstFrame?.let { Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall) }
                 if (talking) Text("Micro ouvert : la caméra t'entend", color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelMedium)
                 talkError?.let { Text(it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelMedium) }
+                controls?.message?.let { Text(it, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium) }
             }
             IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 8.dp)) {
                 Icon(Icons.Default.Close, "Fermer", tint = Color.White)
             }
+            if (controls != null) PtzPad(controls, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 16.dp))
             Row(
                 Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = if (live) 24.dp else 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (scale > 1f) {
                     FilledTonalIconButton(onClick = { scale = 1f; offset = Offset.Zero }) { Icon(Icons.Default.ZoomOutMap, "Taille normale") }
+                }
+                if (controls != null) {
+                    LightButton(controls)
+                    PositionsButton(controls)
                 }
                 if (talk != null) {
                     FilledTonalIconButton(

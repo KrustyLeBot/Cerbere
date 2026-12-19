@@ -9,6 +9,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -27,6 +29,16 @@ data class Clip(val id: String, val time: Instant, val photo: String?, val video
 
 /** Live view: fragmented MP4 streamed by the bridge, always [stream] "main" (full quality). */
 data class LiveStream(val path: String, val stream: String)
+
+data class Preset(val id: Int, val name: String)
+data class Patrol(val id: Int, val name: String)
+data class Guard(val enabled: Boolean, val timeout: Int)
+
+/** What a camera can do, read once it is awake (during a live view). [online] false = asleep, ask again. */
+data class Controls(
+    val online: Boolean, val ptz: Boolean, val light: Boolean?, val lightSupported: Boolean, val talk: Boolean,
+    val presets: List<Preset>, val patrols: List<Patrol>, val guard: Guard?,
+)
 
 class BridgeException(message: String) : IOException(message)
 
@@ -83,6 +95,44 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
 
     /** No round trip: the player opens this URL directly, the bridge wakes the camera and streams as soon as it answers. */
     fun live(cameraId: String, stream: String = "main") = LiveStream("/api/cameras/${enc(cameraId)}/live.mp4?stream=$stream", stream)
+
+    suspend fun controls(cameraId: String): Controls {
+        val o = JSONObject(getText("/api/cameras/${enc(cameraId)}/controls"))
+        fun <T> list(key: String, make: (Int, String) -> T): List<T> {
+            val arr = o.optJSONArray(key) ?: return emptyList()
+            return (0 until arr.length()).map { arr.getJSONObject(it) }.map { make(it.getInt("id"), it.optString("name")) }
+        }
+        val light = o.optJSONObject("light")
+        val guard = o.optJSONObject("guard")
+        return Controls(
+            online = o.optBoolean("online", true), ptz = o.optBoolean("ptz"),
+            light = light?.let { if (it.isNull("on")) null else it.optBoolean("on") }, lightSupported = light != null,
+            talk = o.optBoolean("talk"),
+            presets = list("presets") { id, name -> Preset(id, name) },
+            patrols = list("patrols") { id, name -> Patrol(id, name) },
+            guard = guard?.let { Guard(it.optBoolean("enabled"), it.optInt("timeout", 60)) },
+        )
+    }
+
+    /** POST /api/cameras/{id}/{action} with a JSON body: ptz, light, preset, patrol, guard. */
+    suspend fun command(cameraId: String, action: String, body: JSONObject) {
+        postJson("/api/cameras/${enc(cameraId)}/$action", body)
+    }
+
+    private suspend fun postJson(path: String, body: JSONObject): Unit = withContext(Dispatchers.IO) {
+        config().missing?.let { throw BridgeException(it) }
+        val request = Request.Builder().url(resolve(path))
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        try {
+            client.newCall(request).execute().use { r ->
+                if (!r.isSuccessful) throw BridgeException(errorMessage(r.code, r.body?.string().orEmpty()))
+            }
+        } catch (e: BridgeException) {
+            throw e
+        } catch (e: IOException) {
+            throw BridgeException("Bridge injoignable (${e.javaClass.simpleName})")
+        }
+    }
 
     fun errorFor(code: Int, body: String = "") = errorMessage(code, body)
 
