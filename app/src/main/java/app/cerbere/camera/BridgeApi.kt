@@ -25,7 +25,7 @@ data class Camera(
 /** One detection: the photo arrives first, the MP4 ([video]) a few seconds later (null until then). */
 data class Clip(val id: String, val time: Instant, val photo: String?, val video: String?, val videoSize: Long)
 
-/** Live view: fragmented MP4 streamed by the bridge, [stream] "main" (full quality) or "sub" (fallback). */
+/** Live view: fragmented MP4 streamed by the bridge, always [stream] "main" (full quality). */
 data class LiveStream(val path: String, val stream: String)
 
 class BridgeException(message: String) : IOException(message)

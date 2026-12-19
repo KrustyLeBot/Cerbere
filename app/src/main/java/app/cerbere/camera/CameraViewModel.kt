@@ -33,6 +33,21 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var playing by mutableStateOf<Playing?>(null)
 
+    /** History filter: a camera id, or null for every camera. */
+    var filter by mutableStateOf<String?>(null)
+    /** How many history rows are shown; "Afficher plus" adds a page. */
+    var shown by mutableStateOf(PAGE)
+
+    /** Every camera's events, newest first, filtered. */
+    val history: List<Pair<Camera, Clip>>
+        get() = cameras.filter { filter == null || it.id == filter }
+            .flatMap { cam -> clips[cam.id].orEmpty().map { cam to it } }
+            .sortedByDescending { it.second.time }
+
+    companion object {
+        const val PAGE = 30
+    }
+
     val configured: Boolean get() = app.bridgeConfig.load().isConfigured
 
     fun refresh() {
@@ -61,8 +76,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         playing = Playing.ClipPlay(clip, camera.name)
     }
 
-    fun live(camera: Camera, stream: String = "main") {
+    /** Always the main stream: full quality. */
+    fun live(camera: Camera) {
         error = null
-        playing = Playing.LivePlay(camera, bridge.live(camera.id, stream))
+        playing = Playing.LivePlay(camera, bridge.live(camera.id, "main"))
     }
 }
