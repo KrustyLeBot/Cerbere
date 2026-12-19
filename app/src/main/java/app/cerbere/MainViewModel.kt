@@ -2,6 +2,7 @@ package app.cerbere
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -21,6 +22,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val updates = SuiteUpdates(app, app.updater, viewModelScope)
 
     var showSettings by mutableStateOf(false)
+
+    /** 0 = Alarme, 1 = Caméras. */
+    var tab by mutableIntStateOf(0)
+
+    val bridgeConfig get() = app.bridgeConfig
 
     // --- login ---
     var loggingIn by mutableStateOf(false)

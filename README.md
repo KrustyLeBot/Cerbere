@@ -14,6 +14,16 @@ app suite (Synchrotron, Griffonote, Ecoutify, Météorite): same look, same upda
   be paused for 30 min, 1 h or 2 h while using the phone in the evening; the pause ends when night mode does.
 - **Live**: changes made anywhere (keypad, Somfy's app, another phone) show within a second.
 
+## Cameras tab
+
+A second tab lists the cameras of `reolink-bridge` (cameras, clip history, live view). The bridge is reached
+through the Cloudflare tunnel protected by a service token: `CF-Access-Client-Id` / `CF-Access-Client-Secret` go on
+every request, plus the bridge's HTTP Basic login. Settings → Caméras holds those four values and the bridge URL
+(Keystore-encrypted); camera credentials stay on the bridge. Clips play straight from the server (MP4, Range) and the
+live view is the bridge's fragmented MP4 stream, both through Media3/ExoPlayer with small buffers; if the phone can't
+decode the main stream (H.265), it falls back to `stream=sub`. API (`camera/BridgeApi.kt`, reference in the bridge's
+README): `GET /api/cameras`, `/api/cameras/{id}/events`, `/media/<path>` (Range), `/api/cameras/{id}/live.mp4?stream=main|sub`.
+
 ## In the car (Android Auto)
 
 Cerbère also shows up in Android Auto as a media app with two tiles, **DÉPART** (orange) and **ARRIVÉE**

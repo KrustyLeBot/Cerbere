@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.cerbere.MainViewModel
+import app.cerbere.camera.BridgeConfig
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import app.cerbere.service.Notifications
 import app.cerbere.service.Reminder
 import app.cerbere.somfy.AlarmState
@@ -132,6 +135,9 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
                 ActionId.entries.forEach { id -> WebhookEditor(store, id) }
             }
 
+            SectionTitle("Caméras (bridge)")
+            SettingsCard { BridgeSettings(vm) }
+
             UpdateSettings(vm.updates)
             AboutSettings(
                 "Cerbère",
@@ -172,4 +178,31 @@ private fun WebhookEditor(store: WebhookStore, id: ActionId) {
         Text("Tester ${id.label}")
     }
     result?.let { SettingsHint(it) }
+}
+
+@Composable
+private fun BridgeSettings(vm: MainViewModel) {
+    var config by remember { mutableStateOf(vm.bridgeConfig.load()) }
+    var shown by remember { mutableStateOf(false) }
+    fun change(next: BridgeConfig) { config = next; vm.bridgeConfig.save(next) }
+    SettingsHint(
+        "Le bridge est joint par le tunnel Cloudflare, protégé par un service token : les deux en-têtes sont envoyés à chaque requête, " +
+            "puis l'identifiant du bridge. Les identifiants des caméras restent sur le bridge.",
+    )
+    val field = Modifier.fillMaxWidth()
+    OutlinedTextField(config.baseUrl, { change(config.copy(baseUrl = it)) }, label = { Text("Adresse du bridge (https)") }, singleLine = true, modifier = field)
+    OutlinedTextField(config.cfClientId, { change(config.copy(cfClientId = it)) }, label = { Text("CF-Access-Client-Id") }, singleLine = true, modifier = field)
+    OutlinedTextField(
+        config.cfClientSecret, { change(config.copy(cfClientSecret = it)) }, label = { Text("CF-Access-Client-Secret") }, singleLine = true, modifier = field,
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+    )
+    OutlinedTextField(config.user, { change(config.copy(user = it)) }, label = { Text("Utilisateur du bridge") }, singleLine = true, modifier = field)
+    OutlinedTextField(
+        config.password, { change(config.copy(password = it)) }, label = { Text("Mot de passe du bridge") }, singleLine = true, modifier = field,
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Afficher les secrets", Modifier.weight(1f))
+        Switch(shown, { shown = it })
+    }
 }

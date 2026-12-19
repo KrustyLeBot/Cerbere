@@ -1,6 +1,8 @@
 package app.cerbere
 
 import android.app.Application
+import app.cerbere.camera.BridgeApi
+import app.cerbere.camera.BridgeConfigStore
 import app.cerbere.security.Vault
 import app.cerbere.service.GuardService
 import app.cerbere.service.Notifications
@@ -22,6 +24,8 @@ class CerbereApp : Application() {
             .build()
     }
     val api by lazy { SomfyApi(http, Vault(this)) }
+    val bridgeConfig by lazy { BridgeConfigStore(Vault(this, "bridge")) }
+    val bridge by lazy { BridgeApi(http) { bridgeConfig.load() } }
     val alarm by lazy {
         AlarmRepository(this, api) { state ->
             AlarmWidget.update(this, state)
