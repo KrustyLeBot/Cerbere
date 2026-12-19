@@ -221,6 +221,7 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
                 firstFrame?.let { Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall) }
                 if (talking) Text("Micro ouvert : la caméra t'entend", color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelMedium)
                 talkError?.let { Text(it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelMedium) }
+                if (controls != null) PirRow(controls)
                 controls?.message?.let { Text(it, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium) }
             }
             IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 8.dp)) {

@@ -22,7 +22,11 @@ import java.util.concurrent.TimeUnit
 data class Camera(
     val id: String, val name: String, val online: Boolean?, val asleep: Boolean?, val battery: Int?, val charging: Boolean?,
     val snapshot: String?,
+    /** Motion detection switch as last read on the camera (null: camera without PIR or never read). */
+    val pir: Pir? = null,
 )
+
+data class Pir(val enabled: Boolean, val readAt: Instant?)
 
 /** One detection: the photo arrives first, the MP4 ([video]) a few seconds later (null until then). */
 data class Clip(val id: String, val time: Instant, val photo: String?, val video: String?, val videoSize: Long)
@@ -40,7 +44,8 @@ data class Controls(
     val presets: List<Preset>, val patrols: List<Patrol>, val guard: Guard?,
 )
 
-class BridgeException(message: String) : IOException(message)
+/** [code]: the HTTP status when the bridge answered with an error, else 0. */
+class BridgeException(message: String, val code: Int = 0) : IOException(message)
 
 /**
  * Client of reolink-bridge. Every request carries the two Cloudflare Access service-token headers and
@@ -76,6 +81,7 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
                 online = o.boolOrNull("online"), asleep = o.boolOrNull("asleep"),
                 battery = if (o.isNull("battery")) null else o.optInt("battery"), charging = o.boolOrNull("charging"),
                 snapshot = o.stringOrNull("snapshot"),
+                pir = o.optJSONObject("pir")?.let { parsePir(it) },
             )
         }
     }
@@ -95,6 +101,21 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
 
     /** No round trip: the player opens this URL directly, the bridge wakes the camera and streams as soon as it answers. */
     fun live(cameraId: String, stream: String = "main") = LiveStream("/api/cameras/${enc(cameraId)}/live.mp4?stream=$stream", stream)
+
+    /** Reads the motion detection switch on the camera itself (wakes it, up to ~25 s). Live view only. */
+    suspend fun pir(cameraId: String): Pir = parsePir(JSONObject(getText("/api/cameras/${enc(cameraId)}/pir", slow = true)))
+
+    /** Writes the switch; returns what the camera holds afterwards. */
+    suspend fun setPir(cameraId: String, enabled: Boolean): Pir =
+        parsePir(JSONObject(postJson("/api/cameras/${enc(cameraId)}/pir", JSONObject().put("enabled", enabled), slow = true)))
+
+    private fun parsePir(o: JSONObject) = Pir(
+        enabled = o.optBoolean("enabled"),
+        readAt = if (o.has("readAt") && !o.isNull("readAt")) Instant.ofEpochMilli(o.getLong("readAt")) else null,
+    )
+
+    /** For calls that wake a camera: the bridge may take ~25 s before answering. */
+    private val slowClient: OkHttpClient by lazy { client.newBuilder().readTimeout(45, TimeUnit.SECONDS).callTimeout(50, TimeUnit.SECONDS).build() }
 
     suspend fun controls(cameraId: String): Controls {
         val o = JSONObject(getText("/api/cameras/${enc(cameraId)}/controls"))
@@ -119,13 +140,15 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
         postJson("/api/cameras/${enc(cameraId)}/$action", body)
     }
 
-    private suspend fun postJson(path: String, body: JSONObject): Unit = withContext(Dispatchers.IO) {
+    private suspend fun postJson(path: String, body: JSONObject, slow: Boolean = false): String = withContext(Dispatchers.IO) {
         config().missing?.let { throw BridgeException(it) }
         val request = Request.Builder().url(resolve(path))
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
         try {
-            client.newCall(request).execute().use { r ->
-                if (!r.isSuccessful) throw BridgeException(errorMessage(r.code, r.body?.string().orEmpty()))
+            (if (slow) slowClient else client).newCall(request).execute().use { r ->
+                val text = r.body?.string().orEmpty()
+                if (!r.isSuccessful) throw BridgeException(errorMessage(r.code, text), r.code)
+                text
             }
         } catch (e: BridgeException) {
             throw e
@@ -154,13 +177,13 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
         }
     }
 
-    private suspend fun getText(path: String): String = withContext(Dispatchers.IO) {
+    private suspend fun getText(path: String, slow: Boolean = false): String = withContext(Dispatchers.IO) {
         val c = config()
         c.missing?.let { throw BridgeException(it) }
         val url = resolve(path)
         val host = url.toHttpUrlOrNull()?.host ?: throw BridgeException("Adresse du bridge invalide")
         try {
-            client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            (if (slow) slowClient else client).newCall(Request.Builder().url(url).build()).execute().use { r ->
                 val body = r.body?.string().orEmpty()
                 if (r.isRedirect) {
                     val to = r.header("Location").orEmpty()
@@ -170,7 +193,7 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
                         else "Redirection inattendue (HTTP ${r.code}) vers ${to.take(80)}",
                     )
                 }
-                if (!r.isSuccessful) throw BridgeException(errorMessage(r.code, body))
+                if (!r.isSuccessful) throw BridgeException(errorMessage(r.code, body), r.code)
                 if (!body.trimStart().startsWith("{")) {
                     throw BridgeException("Réponse inattendue (pas du JSON) : l'adresse mène-t-elle bien au bridge ?")
                 }

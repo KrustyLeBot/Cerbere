@@ -64,6 +64,45 @@ class LiveControls(private val api: BridgeApi, private val cameraId: String, pri
         private set
     var message by mutableStateOf<String?>(null)
 
+    /** Motion detection switch, read on the camera itself when the live view opens (never a cached value). */
+    var pir by mutableStateOf<Pir?>(null)
+        private set
+    var pirBusy by mutableStateOf(false)
+        private set
+    /** False once the camera turned out to have no PIR (404). */
+    var pirSupported by mutableStateOf(true)
+        private set
+
+    suspend fun loadPir() {
+        pirBusy = true
+        try {
+            pir = api.pir(cameraId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if ((e as? BridgeException)?.code == 404) pirSupported = false else message = "Détection : ${e.message}"
+        } finally {
+            pirBusy = false
+        }
+    }
+
+    fun togglePir() {
+        val current = pir ?: return
+        if (pirBusy) return
+        pirBusy = true
+        scope.launch {
+            try {
+                pir = api.setPir(cameraId, !current.enabled)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "Détection : ${e.message}"
+            } finally {
+                pirBusy = false
+            }
+        }
+    }
+
     suspend fun load() {
         repeat(5) {
             val c = runCatching { api.controls(cameraId) }.getOrElse { e -> message = e.message; return }
@@ -124,6 +163,7 @@ fun rememberLiveControls(api: BridgeApi, cameraId: String, ready: Boolean): Live
     val scope = rememberCoroutineScope()
     val state = remember(cameraId) { LiveControls(api, cameraId, scope) }
     LaunchedEffect(state, ready) { if (ready && state.controls == null) state.load() }
+    LaunchedEffect(state) { state.loadPir() }
     return state
 }
 
@@ -244,4 +284,35 @@ private fun PositionsDialog(state: LiveControls, c: Controls, onDismiss: () -> U
             }
         },
     )
+}
+
+/** "Détection de mouvement : activée [Désactiver]", read on the camera when the live view opens. */
+@Composable
+fun PirRow(state: LiveControls) {
+    if (!state.pirSupported) return
+    val pir = state.pir
+    Row(
+        Modifier.padding(top = 6.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            when {
+                pir == null && state.pirBusy -> "Détection de mouvement : lecture…"
+                pir == null -> "Détection de mouvement : inconnue"
+                pir.enabled -> "Détection de mouvement : activée"
+                else -> "Détection de mouvement : désactivée"
+            },
+            color = Color.White, style = MaterialTheme.typography.labelMedium,
+        )
+        if (pir != null) {
+            TextButton(onClick = { state.togglePir() }, enabled = !state.pirBusy) {
+                Text(
+                    if (state.pirBusy) "…" else if (pir.enabled) "Désactiver" else "Activer",
+                    color = if (pir.enabled) Color(0xFFFF8A80) else Color(0xFF7CF5B3),
+                )
+            }
+        } else {
+            Spacer(Modifier.size(8.dp, 36.dp))
+        }
+    }
 }

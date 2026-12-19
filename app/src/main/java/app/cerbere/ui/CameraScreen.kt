@@ -166,6 +166,7 @@ private fun Preview(cam: Camera, api: BridgeApi, modifier: Modifier, onClick: ()
         val snap = cam.snapshot
         if (snap != null) RemoteImage(api, snap, Modifier.fillMaxSize())
         else Icon(Icons.Default.Videocam, null, Modifier.align(Alignment.Center).size(36.dp), tint = Color.White.copy(alpha = 0.4f))
+        cam.pir?.let { PirPill(it, Modifier.align(Alignment.TopStart).padding(10.dp)) }
         Row(
             Modifier.align(Alignment.Center).clip(MaterialTheme.shapes.extraLarge).background(Color.Black.copy(alpha = 0.5f))
                 .padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
@@ -191,6 +192,35 @@ private fun Preview(cam: Camera, api: BridgeApi, modifier: Modifier, onClick: ()
             if (cam.asleep == true) Text("En veille  ", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
             cam.battery?.let { BatteryPill(it, cam.charging == true) }
         }
+    }
+}
+
+/** Motion detection as last read on the camera, read-only here (it is switched in the live view). */
+@Composable
+private fun PirPill(pir: app.cerbere.camera.Pir, modifier: Modifier) {
+    Row(
+        modifier.clip(MaterialTheme.shapes.extraLarge).background(if (pir.enabled) Color(0xFF2E9E5B) else Color(0xFF616161))
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (pir.enabled) "Détection ON" else "Détection OFF",
+            color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+        )
+        pir.readAt?.let {
+            Text("  · ${ago(it)}", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+/** "lu à l'instant", "lu il y a 12 min", "lu il y a 2 h", "lu il y a 3 j". */
+private fun ago(at: java.time.Instant): String {
+    val minutes = java.time.Duration.between(at, java.time.Instant.now()).toMinutes().coerceAtLeast(0)
+    return when {
+        minutes < 1 -> "lu à l'instant"
+        minutes < 60 -> "lu il y a $minutes min"
+        minutes < 48 * 60 -> "lu il y a ${minutes / 60} h"
+        else -> "lu il y a ${minutes / (24 * 60)} j"
     }
 }
 
