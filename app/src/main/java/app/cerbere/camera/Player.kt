@@ -1,6 +1,14 @@
 package app.cerbere.camera
 
+import android.Manifest
 import android.content.ContentValues
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material3.IconButtonDefaults
+import androidx.core.content.ContextCompat
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
@@ -143,6 +151,25 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
         }
     }
 
+    // Talk (live only): the mic button opens the bridge's talk socket while it is on.
+    var talking by remember(playing) { mutableStateOf(false) }
+    var talkError by remember(playing) { mutableStateOf<String?>(null) }
+    val talk = remember(playing) {
+        (playing as? Playing.LivePlay)?.let { p -> TalkSession(api, p.camera.id) { on, err -> talking = on; if (err != null) talkError = err } }
+    }
+    DisposableEffect(talk) { onDispose { talk?.stop() } }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) { talkError = null; talk?.start() } else talkError = "Micro refusé : autorise-le dans les réglages d'Android"
+    }
+    fun toggleTalk() {
+        val t = talk ?: return
+        if (talking) { t.stop(); return }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            talkError = null
+            t.start()
+        } else askMic.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
     // Apply zoom and pan to the video surface only, so the clip controls stay put.
     LaunchedEffect(view, scale, offset) {
         view?.videoSurfaceView?.apply { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
@@ -183,6 +210,8 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
             Column(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 16.dp, top = 12.dp)) {
                 Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium)
                 firstFrame?.let { Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall) }
+                if (talking) Text("Micro ouvert : la caméra t'entend", color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelMedium)
+                talkError?.let { Text(it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelMedium) }
             }
             IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 8.dp)) {
                 Icon(Icons.Default.Close, "Fermer", tint = Color.White)
@@ -193,6 +222,13 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
             ) {
                 if (scale > 1f) {
                     FilledTonalIconButton(onClick = { scale = 1f; offset = Offset.Zero }) { Icon(Icons.Default.ZoomOutMap, "Taille normale") }
+                }
+                if (talk != null) {
+                    FilledTonalIconButton(
+                        onClick = { toggleTalk() },
+                        colors = if (talking) IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color(0xFFE53935), contentColor = Color.White)
+                        else IconButtonDefaults.filledTonalIconButtonColors(),
+                    ) { Icon(if (talking) Icons.Default.Mic else Icons.Default.MicOff, if (talking) "Couper le micro" else "Parler") }
                 }
                 FilledTonalIconButton(onClick = { snapshot(context, view, playing.title) }, enabled = firstFrame != null) {
                     Icon(Icons.Default.PhotoCamera, "Prendre une photo")
