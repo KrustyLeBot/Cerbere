@@ -189,11 +189,25 @@ private fun Preview(cam: Camera, api: BridgeApi, modifier: Modifier, onClick: ()
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             if (cam.asleep == true) Text("En veille  ", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
-            cam.battery?.let {
-                if (cam.charging == true) Icon(Icons.Default.BatteryChargingFull, null, Modifier.size(14.dp), tint = Color.White)
-                Text("$it %", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
-            }
+            cam.battery?.let { BatteryPill(it, cam.charging == true) }
         }
+    }
+}
+
+/** Battery as a colored pill, white figure on top: green from 50 %, orange from 20 %, red below. */
+@Composable
+private fun BatteryPill(percent: Int, charging: Boolean) {
+    val color = when {
+        percent >= 50 -> Color(0xFF2E9E5B)
+        percent >= 20 -> Color(0xFFF57C00)
+        else -> Color(0xFFD32F2F)
+    }
+    Row(
+        Modifier.clip(MaterialTheme.shapes.extraLarge).background(color).padding(start = if (charging) 6.dp else 10.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (charging) Icon(Icons.Default.BatteryChargingFull, "En charge", Modifier.size(16.dp), tint = Color.White)
+        Text("$percent %", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
     }
 }
 
