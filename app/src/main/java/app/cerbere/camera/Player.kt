@@ -22,6 +22,7 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
@@ -194,7 +195,12 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
                                 val next = (scale * event.calculateZoom()).coerceIn(1f, 6f)
                                 val maxX = (next - 1f) * size.width / 2f
                                 val maxY = (next - 1f) * size.height / 2f
-                                val moved = offset + event.calculatePan()
+                                // Zoom around the fingers, not the middle: the point under the pinch stays under it.
+                                val center = Offset(size.width / 2f, size.height / 2f)
+                                val focus = event.calculateCentroid(useCurrent = false)
+                                val anchored = if (focus == Offset.Unspecified) offset
+                                else offset + (focus - center - offset) * (1f - next / scale)
+                                val moved = anchored + event.calculatePan()
                                 scale = next
                                 offset = if (next == 1f) Offset.Zero else Offset(moved.x.coerceIn(-maxX, maxX), moved.y.coerceIn(-maxY, maxY))
                                 if (fingers >= 2 || event.calculatePan() != Offset.Zero) event.changes.forEach { it.consume() }
