@@ -118,7 +118,7 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
     private val slowClient: OkHttpClient by lazy { client.newBuilder().readTimeout(45, TimeUnit.SECONDS).callTimeout(50, TimeUnit.SECONDS).build() }
 
     suspend fun controls(cameraId: String): Controls {
-        val o = JSONObject(getText("/api/cameras/${enc(cameraId)}/controls"))
+        val o = JSONObject(getText("/api/cameras/${enc(cameraId)}/controls", slow = true))
         fun <T> list(key: String, make: (Int, String) -> T): List<T> {
             val arr = o.optJSONArray(key) ?: return emptyList()
             return (0 until arr.length()).map { arr.getJSONObject(it) }.map { make(it.getInt("id"), it.optString("name")) }
@@ -137,7 +137,7 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
 
     /** POST /api/cameras/{id}/{action} with a JSON body: ptz, light, preset, patrol, guard. */
     suspend fun command(cameraId: String, action: String, body: JSONObject) {
-        postJson("/api/cameras/${enc(cameraId)}/$action", body)
+        postJson("/api/cameras/${enc(cameraId)}/$action", body, slow = true)
     }
 
     private suspend fun postJson(path: String, body: JSONObject, slow: Boolean = false): String = withContext(Dispatchers.IO) {
