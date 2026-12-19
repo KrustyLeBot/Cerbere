@@ -66,6 +66,7 @@ import app.cerbere.camera.Clip
 import app.cerbere.suite.SuiteBanner
 import app.cerbere.suite.SuiteTopBar
 import app.cerbere.suite.Tone
+import app.cerbere.suite.UpdateBanner
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -102,6 +103,7 @@ fun CameraScreen(main: MainViewModel, vm: CameraViewModel = viewModel()) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
+                if (main.updates.showBanner) item(span = full) { UpdateBanner(main.updates, inset = false) }
                 vm.error?.let { e -> item(span = full) { SuiteBanner(e, tone = Tone.Error, icon = Icons.Default.ErrorOutline) } }
                 when {
                     !vm.configured -> item(span = full) {
