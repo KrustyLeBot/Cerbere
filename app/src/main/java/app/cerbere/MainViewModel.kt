@@ -27,6 +27,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var tab by mutableIntStateOf(0)
 
     val bridgeConfig get() = app.bridgeConfig
+    val bridge get() = app.bridge
 
     // --- login ---
     var loggingIn by mutableStateOf(false)

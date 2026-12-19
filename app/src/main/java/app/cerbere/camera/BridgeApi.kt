@@ -8,7 +8,12 @@ import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
@@ -32,6 +37,9 @@ class BridgeException(message: String) : IOException(message)
 class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
     val client: OkHttpClient = base.newBuilder()
         .readTimeout(30, TimeUnit.SECONDS)
+        // A redirect here means Cloudflare Access sending us to its login page: report it instead of following it.
+        .followRedirects(false)
+        .followSslRedirects(false)
         .addInterceptor { chain ->
             val c = config()
             chain.proceed(
@@ -86,19 +94,50 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
         }.getOrNull()
     }
 
+    /** The settings' "Tester la connexion": one full round trip (DNS, Cloudflare, bridge login, JSON), explained. */
+    suspend fun test(): String {
+        val list = cameras()
+        return when (list.size) {
+            0 -> "Connexion OK, mais aucune caméra sur le bridge"
+            1 -> "Connexion OK : 1 caméra (${list[0].name})"
+            else -> "Connexion OK : ${list.size} caméras"
+        }
+    }
+
     private suspend fun getText(path: String): String = withContext(Dispatchers.IO) {
-        if (!config().isConfigured) throw BridgeException("Réglages du bridge incomplets")
-        val request = Request.Builder().url(resolve(path)).build()
+        val c = config()
+        c.missing?.let { throw BridgeException(it) }
+        val url = resolve(path)
+        val host = url.toHttpUrlOrNull()?.host ?: throw BridgeException("Adresse du bridge invalide")
         try {
-            client.newCall(request).execute().use { r ->
+            client.newCall(Request.Builder().url(url).build()).execute().use { r ->
                 val body = r.body?.string().orEmpty()
+                if (r.isRedirect) {
+                    val to = r.header("Location").orEmpty()
+                    throw BridgeException(
+                        if ("cloudflareaccess.com" in to || "/cdn-cgi/access" in to)
+                            "Cloudflare Access refuse le service token : vérifie le Client-Id, le Client-Secret et la policy « Service Auth » de l'application Access"
+                        else "Redirection inattendue (HTTP ${r.code}) vers ${to.take(80)}",
+                    )
+                }
                 if (!r.isSuccessful) throw BridgeException(errorMessage(r.code, body))
+                if (!body.trimStart().startsWith("{")) {
+                    throw BridgeException("Réponse inattendue (pas du JSON) : l'adresse mène-t-elle bien au bridge ?")
+                }
                 body
             }
         } catch (e: BridgeException) {
             throw e
+        } catch (e: UnknownHostException) {
+            throw BridgeException("Nom introuvable : « $host ». Vérifie l'adresse, et que ce nom existe dans Cloudflare (nom d'hôte public de la route du tunnel).")
+        } catch (e: SSLException) {
+            throw BridgeException("Connexion sécurisée impossible avec $host (${e.message})")
+        } catch (e: SocketTimeoutException) {
+            throw BridgeException("Pas de réponse de $host (délai dépassé)")
+        } catch (e: ConnectException) {
+            throw BridgeException("Connexion refusée par $host")
         } catch (e: IOException) {
-            throw BridgeException("Bridge injoignable (${e.javaClass.simpleName})")
+            throw BridgeException("Bridge injoignable (${e.javaClass.simpleName}${e.message?.let { " : $it" } ?: ""})")
         }
     }
 
@@ -107,7 +146,7 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
         return when {
             detail.isNotBlank() -> detail
             code == 401 -> "Identifiant ou mot de passe du bridge refusé"
-            code == 403 -> "Refusé par Cloudflare : vérifie les deux en-têtes du service token"
+            code == 403 -> "Refusé (HTTP 403) : Cloudflare Access n'accepte pas le service token, vérifie les deux en-têtes et la policy « Service Auth »"
             code == 404 -> "Introuvable sur le bridge"
             code == 502 -> "Le composant live du bridge ne répond pas"
             code == 503 -> "La caméra ne s'est pas réveillée"

@@ -1,6 +1,7 @@
 package app.cerbere.camera
 
 import app.cerbere.security.Vault
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * The five values the Caméras tab needs: where the bridge is (through the Cloudflare tunnel), the two
@@ -15,11 +16,36 @@ data class BridgeConfig(
     val password: String = "",
 ) {
     val isConfigured: Boolean
-        get() = baseUrl.startsWith("https://") && cfClientId.isNotBlank() && cfClientSecret.isNotBlank() && user.isNotBlank() && password.isNotBlank()
+        get() = root.startsWith("https://") && cfClientId.isNotBlank() && cfClientSecret.isNotBlank() && user.isNotBlank() && password.isNotBlank()
 
-    /** [baseUrl] without a trailing slash, so a bridge-relative path ("/api/...") can be appended. */
-    val root: String get() = baseUrl.trim().trimEnd('/')
+    /** [baseUrl] cleaned up (see [normalizeUrl]), so a bridge-relative path ("/api/...") can be appended. */
+    val root: String get() = normalizeUrl(baseUrl)
+
+    /** What is missing, in words, or null when everything is filled in. */
+    val missing: String?
+        get() = when {
+            baseUrl.isBlank() -> "Renseigne l'adresse du bridge"
+            root.isEmpty() -> "Adresse du bridge invalide"
+            !root.startsWith("https://") -> "L'adresse du bridge doit être en https://"
+            cfClientId.isBlank() || cfClientSecret.isBlank() -> "Renseigne les deux en-têtes Cloudflare"
+            user.isBlank() || password.isBlank() -> "Renseigne l'utilisateur et le mot de passe du bridge"
+            else -> null
+        }
 }
+
+/**
+ * Typed or pasted addresses carry surprises: spaces, invisible characters from a copy, no scheme, a trailing
+ * slash, capitals in the host. Returns "https://host[:port][/path]" without trailing slash, or "" when unusable.
+ */
+fun normalizeUrl(raw: String): String {
+    var s = raw.filterNot { it.isWhitespace() || it in INVISIBLE }
+    if (s.isEmpty()) return ""
+    if (!s.contains("://")) s = "https://$s"
+    val url = s.toHttpUrlOrNull() ?: return ""
+    return url.toString().trimEnd('/')
+}
+
+private const val INVISIBLE = "\u200B\u200C\u200D\u2060\uFEFF\u00A0"
 
 class BridgeConfigStore(private val vault: Vault) {
     fun load() = BridgeConfig(

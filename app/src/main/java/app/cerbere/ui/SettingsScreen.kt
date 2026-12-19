@@ -36,6 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.cerbere.MainViewModel
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import app.cerbere.camera.BridgeConfig
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -204,5 +208,32 @@ private fun BridgeSettings(vm: MainViewModel) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Afficher les secrets", Modifier.weight(1f))
         Switch(shown, { shown = it })
+    }
+    if (config.baseUrl.isNotBlank() && config.root != config.baseUrl.trim()) {
+        SettingsHint(if (config.root.isEmpty()) "Adresse invalide" else "Adresse utilisée : ${config.root}")
+    }
+    val scope = rememberCoroutineScope()
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    OutlinedButton(
+        onClick = {
+            testing = true
+            result = null
+            scope.launch {
+                result = try {
+                    true to vm.bridge.test()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false to (e.message ?: e.javaClass.simpleName)
+                } finally {
+                    testing = false
+                }
+            }
+        },
+        enabled = !testing,
+    ) { Text(if (testing) "Test en cours…" else "Tester la connexion") }
+    result?.let { (ok, text) ->
+        SettingsHint(text, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
     }
 }
