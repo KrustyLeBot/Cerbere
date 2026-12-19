@@ -33,20 +33,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var playing by mutableStateOf<Playing?>(null)
 
-    /** History filter: a camera id, or null for every camera. */
-    var filter by mutableStateOf<String?>(null)
-    /** How many history rows are shown; "Afficher plus" adds a page. */
-    var shown by mutableStateOf(PAGE)
+    /** Cameras whose oldest events have all been loaded (no more pages). */
+    private val exhausted = mutableSetOf<String>()
+    private val paging = mutableSetOf<String>()
 
-    /** Every camera's events, newest first, filtered. */
-    val history: List<Pair<Camera, Clip>>
-        get() = cameras.filter { filter == null || it.id == filter }
-            .flatMap { cam -> clips[cam.id].orEmpty().map { cam to it } }
-            .sortedByDescending { it.second.time }
-
-    companion object {
-        const val PAGE = 30
-    }
+    fun hasMore(cameraId: String) = cameraId !in exhausted
 
     val configured: Boolean get() = app.bridgeConfig.load().isConfigured
 
@@ -60,7 +51,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 val list = bridge.cameras()
                 cameras = list
                 val loaded = mutableMapOf<String, List<Clip>>()
-                list.forEach { cam -> loaded[cam.id] = runCatching { bridge.clips(cam.id) }.getOrDefault(clips[cam.id].orEmpty()) }
+                list.forEach { cam ->
+                    loaded[cam.id] = runCatching { bridge.clips(cam.id, PAGE) }
+                        .onSuccess { if (it.size < PAGE) exhausted += cam.id else exhausted -= cam.id }
+                        .getOrDefault(clips[cam.id].orEmpty())
+                }
                 clips = loaded
             } catch (e: CancellationException) {
                 throw e
@@ -68,6 +63,27 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 error = e.message ?: "Erreur inconnue"
             } finally {
                 loading = false
+            }
+        }
+    }
+
+    /** Next page of a camera's history, when its strip is scrolled to the end. */
+    fun loadMore(cameraId: String) {
+        val current = clips[cameraId].orEmpty()
+        val oldest = current.lastOrNull()?.time ?: return
+        if (cameraId in exhausted || !paging.add(cameraId)) return
+        viewModelScope.launch {
+            try {
+                val more = bridge.clips(cameraId, PAGE, before = oldest)
+                if (more.size < PAGE) exhausted += cameraId
+                val known = current.map { it.id }.toSet()
+                clips = clips + (cameraId to current + more.filter { it.id !in known })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                exhausted += cameraId
+            } finally {
+                paging -= cameraId
             }
         }
     }
@@ -80,5 +96,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun live(camera: Camera) {
         error = null
         playing = Playing.LivePlay(camera, bridge.live(camera.id, "main"))
+    }
+
+    companion object {
+        const val PAGE = 30
     }
 }

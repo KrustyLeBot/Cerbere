@@ -9,6 +9,17 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.only
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -41,13 +52,27 @@ class MainActivity : ComponentActivity() {
                 when {
                     !state.loggedIn -> LoginScreen(vm)
                     vm.showSettings -> SettingsScreen(vm, state)
-                    else -> Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
-                            if (vm.tab == 0) HomeScreen(vm, state) else CameraScreen(vm)
-                        }
-                        NavigationBar {
-                            NavigationBarItem(vm.tab == 0, { vm.tab = 0 }, { Icon(Icons.Default.Shield, null) }, label = { Text("Alarme") })
-                            NavigationBarItem(vm.tab == 1, { vm.tab = 1 }, { Icon(Icons.Default.Videocam, null) }, label = { Text("Caméras") })
+                    else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val content: @Composable () -> Unit = { if (vm.tab == 0) HomeScreen(vm, state) else CameraScreen(vm) }
+                        if (maxWidth >= 600.dp && maxWidth > maxHeight) {
+                            // Wide window (unfolded Fold held sideways, tablet, phone in landscape): tabs on a side rail.
+                            Row(Modifier.fillMaxSize()) {
+                                NavigationRail(Modifier.fillMaxHeight()) {
+                                    Spacer(Modifier.weight(1f))
+                                    NavigationRailItem(vm.tab == 0, { vm.tab = 0 }, { Icon(Icons.Default.Shield, null) }, label = { Text("Alarme") })
+                                    NavigationRailItem(vm.tab == 1, { vm.tab = 1 }, { Icon(Icons.Default.Videocam, null) }, label = { Text("Caméras") })
+                                    Spacer(Modifier.weight(1f))
+                                }
+                                Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))) { content() }
+                            }
+                        } else {
+                            Column(Modifier.fillMaxSize()) {
+                                Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) { content() }
+                                NavigationBar {
+                                    NavigationBarItem(vm.tab == 0, { vm.tab = 0 }, { Icon(Icons.Default.Shield, null) }, label = { Text("Alarme") })
+                                    NavigationBarItem(vm.tab == 1, { vm.tab = 1 }, { Icon(Icons.Default.Videocam, null) }, label = { Text("Caméras") })
+                                }
+                            }
                         }
                     }
                 }

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedButton
@@ -69,7 +71,7 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
     }
 
     Scaffold(topBar = { SuiteTopBar("Paramètres", onBack = { vm.showSettings = false }) }) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).wrapContentWidth().widthIn(max = 640.dp).padding(horizontal = 16.dp)) {
             SectionTitle("Compte Somfy")
             SettingsCard {
                 Text(vm.email.ifBlank { "Connecté" }, fontWeight = FontWeight.SemiBold)

@@ -1,34 +1,31 @@
 package app.cerbere.ui
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material3.FilterChip
-import androidx.compose.ui.graphics.Brush
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -39,7 +36,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,11 +46,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -68,7 +66,17 @@ import app.cerbere.camera.Clip
 import app.cerbere.suite.SuiteBanner
 import app.cerbere.suite.SuiteTopBar
 import app.cerbere.suite.Tone
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
+/**
+ * One card per camera: its picture (tap = live), then a strip of its latest clips that scrolls sideways and
+ * loads older ones at the end. Layout follows the window width, not the device: one column on a phone or a
+ * folded Fold, two or three on an unfolded Fold or a tablet. With several cameras the picture is a wider,
+ * lower crop, so 4-5 cameras stay readable without endless scrolling; a single camera never stretches past 720 dp.
+ */
 @Composable
 fun CameraScreen(main: MainViewModel, vm: CameraViewModel = viewModel()) {
     LaunchedEffect(Unit) { vm.refresh() }
@@ -82,26 +90,38 @@ fun CameraScreen(main: MainViewModel, vm: CameraViewModel = viewModel()) {
             }
         },
     ) { padding ->
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            vm.error?.let { e -> item { SuiteBanner(e, tone = Tone.Error, icon = Icons.Default.ErrorOutline) } }
-            when {
-                !vm.configured -> item {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Les caméras ne sont pas configurées.", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Renseigne dans les paramètres l'adresse du bridge, les deux en-têtes Cloudflare et l'identifiant du bridge.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Button(onClick = { main.showSettings = true }) { Text("Ouvrir les paramètres") }
+        BoxWithConstraints(Modifier.padding(padding).fillMaxSize()) {
+            val count = vm.cameras.size
+            val columns = (maxWidth / CARD_MIN_WIDTH).toInt().coerceIn(1, 3).coerceAtMost(count.coerceAtLeast(1))
+            val single = count <= 1
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
+                vm.error?.let { e -> item(span = full) { SuiteBanner(e, tone = Tone.Error, icon = Icons.Default.ErrorOutline) } }
+                when {
+                    !vm.configured -> item(span = full) {
+                        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Les caméras ne sont pas configurées.", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Renseigne dans les paramètres l'adresse du bridge, les deux en-têtes Cloudflare et l'identifiant du bridge.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Button(onClick = { main.showSettings = true }) { Text("Ouvrir les paramètres") }
+                        }
                     }
-                }
-                vm.loading && vm.cameras.isEmpty() -> item { Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() } }
-                vm.cameras.isEmpty() && vm.error == null -> item {
-                    Text("Aucune caméra sur le bridge.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                else -> {
-                    cameraGrid(vm)
-                    history(vm)
+                    vm.loading && count == 0 -> item(span = full) { Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { CircularProgressIndicator() } }
+                    count == 0 && vm.error == null -> item(span = full) {
+                        Text("Aucune caméra sur le bridge.", Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    else -> items(vm.cameras, key = { it.id }) { cam ->
+                        val card = if (single) Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 720.dp) else Modifier.fillMaxWidth()
+                        CameraCard(cam, vm, ratio = if (single) 16f / 9f else 2.2f, modifier = card)
+                    }
                 }
             }
         }
@@ -109,37 +129,64 @@ fun CameraScreen(main: MainViewModel, vm: CameraViewModel = viewModel()) {
     vm.playing?.let { BridgePlayerDialog(it, vm.bridge, onDismiss = { vm.playing = null }) }
 }
 
-/** The cameras as tiles, two per row (one alone takes the full width): 4-5 cameras fit on one screen. Tap = live. */
-private fun LazyListScope.cameraGrid(vm: CameraViewModel) {
-    val rows = if (vm.cameras.size == 1) listOf(vm.cameras) else vm.cameras.chunked(2)
-    items(rows.size) { i ->
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            rows[i].forEach { cam -> CameraTile(cam, vm.bridge, Modifier.weight(1f)) { vm.live(cam) } }
-            if (rows[i].size == 1 && vm.cameras.size > 1) Spacer(Modifier.weight(1f))
+private val CARD_MIN_WIDTH = 360.dp
+
+@Composable
+private fun CameraCard(cam: Camera, vm: CameraViewModel, ratio: Float, modifier: Modifier) {
+    val clips = vm.clips[cam.id].orEmpty()
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge, modifier = modifier) {
+        Column(Modifier.padding(bottom = 10.dp)) {
+            Preview(cam, vm.bridge, Modifier.fillMaxWidth().aspectRatio(ratio)) { vm.live(cam) }
+            if (clips.isEmpty()) {
+                Text(
+                    "Aucun clip.", Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 10.dp),
+                ) {
+                    items(clips, key = { it.id }) { clip -> ClipTile(clip, vm.bridge) { vm.play(clip, cam) } }
+                    if (vm.hasMore(cam.id)) item(key = "more") {
+                        LaunchedEffect(clips.size) { vm.loadMore(cam.id) }
+                        Box(Modifier.width(56.dp).aspectRatio(0.6f), Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun CameraTile(cam: Camera, api: BridgeApi, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.aspectRatio(16f / 9f).clip(MaterialTheme.shapes.large).background(Color.Black).clickable(onClick = onClick)) {
+private fun Preview(cam: Camera, api: BridgeApi, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.clip(MaterialTheme.shapes.extraLarge).background(Color.Black).clickable(onClick = onClick)) {
         val snap = cam.snapshot
         if (snap != null) RemoteImage(api, snap, Modifier.fillMaxSize())
-        else Icon(Icons.Default.Videocam, null, Modifier.align(Alignment.Center).size(32.dp), tint = Color.White.copy(alpha = 0.4f))
-        Box(
-            Modifier.align(Alignment.Center).size(44.dp).clip(MaterialTheme.shapes.extraLarge).background(Color.Black.copy(alpha = 0.45f)),
-            Alignment.Center,
-        ) { Icon(Icons.Default.PlayArrow, "Voir en direct", tint = Color.White) }
+        else Icon(Icons.Default.Videocam, null, Modifier.align(Alignment.Center).size(36.dp), tint = Color.White.copy(alpha = 0.4f))
+        Row(
+            Modifier.align(Alignment.Center).clip(MaterialTheme.shapes.extraLarge).background(Color.Black.copy(alpha = 0.5f))
+                .padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Default.PlayArrow, null, tint = Color.White)
+            Spacer(Modifier.width(4.dp))
+            Text("Direct", color = Color.White, style = MaterialTheme.typography.labelLarge)
+        }
         Row(
             Modifier.align(Alignment.BottomStart).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val dot = when { cam.asleep == true -> Color(0xFFFFC107); cam.online == false -> Color(0xFFE53935); cam.online == true -> Color(0xFF7CF5B3); else -> Color.Gray }
-            Box(Modifier.size(7.dp).clip(MaterialTheme.shapes.extraLarge).background(dot))
-            Spacer(Modifier.width(6.dp))
-            Text(cam.name, color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+            Box(Modifier.size(8.dp).clip(MaterialTheme.shapes.extraLarge).background(dot))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                cam.name, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            if (cam.asleep == true) Text("En veille  ", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
             cam.battery?.let {
                 if (cam.charging == true) Icon(Icons.Default.BatteryChargingFull, null, Modifier.size(14.dp), tint = Color.White)
                 Text("$it %", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
@@ -148,83 +195,38 @@ private fun CameraTile(cam: Camera, api: BridgeApi, modifier: Modifier, onClick:
     }
 }
 
-/** One timeline for every camera, newest first, grouped by day, with a chip per camera to filter. */
-private fun LazyListScope.history(vm: CameraViewModel) {
-    item {
+@Composable
+private fun ClipTile(clip: Clip, api: BridgeApi, onClick: () -> Unit) {
+    val ready = clip.video != null
+    Column(Modifier.width(128.dp).clip(MaterialTheme.shapes.medium).clickable(enabled = ready, onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).background(Color.Black), Alignment.Center) {
+            clip.photo?.let { RemoteImage(api, it, Modifier.fillMaxSize()) }
+            if (ready) Icon(Icons.Default.PlayArrow, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(28.dp))
+        }
+        Text(when_(clip), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp, start = 2.dp))
         Text(
-            "Historique", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp),
+            when {
+                !ready -> "Clip en cours d'arrivée"
+                clip.videoSize > 0 -> "%.1f Mo".format(clip.videoSize / 1_000_000.0)
+                else -> "Vidéo"
+            },
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp),
         )
     }
-    if (vm.cameras.size > 1) item {
-        Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(vm.filter == null, { vm.filter = null; vm.shown = CameraViewModel.PAGE }, { Text("Toutes") })
-            vm.cameras.forEach { cam ->
-                FilterChip(vm.filter == cam.id, { vm.filter = cam.id; vm.shown = CameraViewModel.PAGE }, { Text(cam.name) })
-            }
-        }
-    }
-    val all = vm.history
-    if (all.isEmpty()) {
-        item { Text("Aucune détection.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        return
-    }
-    val zone = ZoneId.systemDefault()
-    all.take(vm.shown).groupBy { it.second.time.atZone(zone).toLocalDate() }.forEach { (day, rows) ->
-        item(key = "day-$day") {
-            Text(
-                dayLabel(day), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp),
-            )
-        }
-        items(rows.size, key = { "${rows[it].first.id}/${rows[it].second.id}" }) { i ->
-            val (cam, clip) = rows[i]
-            ClipRow(cam, clip, vm.bridge, showCamera = vm.filter == null && vm.cameras.size > 1) { vm.play(clip, cam) }
-        }
-    }
-    if (all.size > vm.shown) item {
-        OutlinedButton(onClick = { vm.shown += CameraViewModel.PAGE }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()) {
-            Text("Afficher plus")
-        }
-    }
 }
 
-@Composable
-private fun ClipRow(cam: Camera, clip: Clip, api: BridgeApi, showCamera: Boolean, onClick: () -> Unit) {
-    val ready = clip.video != null
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = ready, onClick = onClick).padding(horizontal = 16.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium).background(Color.Black), Alignment.Center) {
-            clip.photo?.let { RemoteImage(api, it, Modifier.fillMaxSize()) }
-            if (ready) Icon(Icons.Default.PlayArrow, null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(26.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(TIME.format(clip.time.atZone(ZoneId.systemDefault())), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            if (showCamera) Text(cam.name, style = MaterialTheme.typography.bodySmall)
-            Text(
-                when {
-                    !ready -> "Clip en cours d'arrivée"
-                    clip.videoSize > 0 -> "%.1f Mo".format(clip.videoSize / 1_000_000.0)
-                    else -> "Vidéo"
-                },
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
+private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.FRANCE)
+private val DAY = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
 
-private val TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.FRANCE)
-private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)
-
-private fun dayLabel(day: LocalDate): String {
+/** "14:32", "Hier 14:32" or "12 déc. 14:32". */
+private fun when_(clip: Clip): String {
+    val at = clip.time.atZone(ZoneId.systemDefault())
     val today = LocalDate.now()
+    val day = at.toLocalDate()
     return when (day) {
-        today -> "Aujourd'hui"
-        today.minusDays(1) -> "Hier"
-        else -> DAY.format(day).replaceFirstChar { it.uppercase() }
+        today -> TIME.format(at)
+        today.minusDays(1) -> "Hier " + TIME.format(at)
+        else -> DAY.format(at) + " " + TIME.format(at)
     }
 }
 
