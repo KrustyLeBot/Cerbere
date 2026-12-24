@@ -6,6 +6,16 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.media3.exoplayer.SeekParameters
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material3.IconButtonDefaults
 import androidx.core.content.ContextCompat
@@ -183,7 +193,8 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 factory = { ctx -> (LayoutInflater.from(ctx).inflate(R.layout.bridge_player_view, null) as PlayerView).also { view = it } },
-                update = { v -> v.player = player; v.useController = !live },
+                // Clips use our own seek bar (ClipBar), drawn clear of the gesture bar; the stock controller sat under it.
+                update = { v -> v.player = player; v.useController = false },
                 modifier = Modifier.fillMaxSize().pointerInput(playing) {
                     // Two fingers zoom, one finger pans once zoomed. A plain tap is left to the player (controls).
                     awaitEachGesture {
@@ -227,6 +238,7 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
             IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 8.dp)) {
                 Icon(Icons.Default.Close, "Fermer", tint = Color.White)
             }
+            if (!live) ClipBar(player, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 12.dp))
             if (controls != null) PtzPad(controls, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 16.dp))
             Row(
                 Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = if (live) 24.dp else 96.dp),
@@ -252,6 +264,80 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
             }
         }
     }
+}
+
+/**
+ * Play/pause, position and a bar to drag anywhere in the clip. While dragging, the picture follows the finger
+ * on the nearest keyframe (fast); on release it lands on the exact spot.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+private fun ClipBar(player: ExoPlayer, modifier: Modifier) {
+    var position by remember(player) { mutableLongStateOf(0L) }
+    var duration by remember(player) { mutableLongStateOf(0L) }
+    var playing by remember(player) { mutableStateOf(true) }
+    var ended by remember(player) { mutableStateOf(false) }
+    var dragging by remember(player) { mutableStateOf<Float?>(null) }
+    var lastSeek by remember(player) { mutableLongStateOf(0L) }
+    LaunchedEffect(player) {
+        while (true) {
+            if (dragging == null) position = player.currentPosition
+            duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+            playing = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+            ended = player.playbackState == Player.STATE_ENDED
+            delay(100)
+        }
+    }
+    Row(
+        modifier.widthIn(max = 720.dp).fillMaxWidth().background(Color.Black.copy(alpha = 0.55f), MaterialTheme.shapes.extraLarge).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = {
+            when {
+                ended -> { player.seekTo(0); player.play() }
+                player.playWhenReady -> player.pause()
+                else -> player.play()
+            }
+        }) {
+            Icon(
+                when { ended -> Icons.Default.Replay; playing -> Icons.Default.Pause; else -> Icons.Default.PlayArrow },
+                when { ended -> "Revoir"; playing -> "Pause"; else -> "Lecture" },
+                tint = Color.White,
+            )
+        }
+        val shown = dragging?.let { (it * duration).toLong() } ?: position
+        Text(clock(shown), color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(44.dp))
+        Slider(
+            value = if (duration > 0) (dragging ?: (position.toFloat() / duration)).coerceIn(0f, 1f) else 0f,
+            enabled = duration > 0,
+            onValueChange = { f ->
+                dragging = f
+                // Keyframe seeks while the finger moves, at most every 80 ms so the decoder keeps up.
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastSeek > 80) {
+                    lastSeek = now
+                    player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                    player.seekTo((f * duration).toLong())
+                }
+            },
+            onValueChangeFinished = {
+                dragging?.let { f ->
+                    player.setSeekParameters(SeekParameters.EXACT)
+                    player.seekTo((f * duration).toLong())
+                    position = (f * duration).toLong()
+                }
+                dragging = null
+            },
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+        )
+        Text(if (duration > 0) clock(duration) else "--:--", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(end = 8.dp))
+    }
+}
+
+private fun clock(ms: Long): String {
+    val s = ms / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
 /** Copies the picture being shown (full frame, not the zoomed part) into Pictures/Cerbere. */
