@@ -12,7 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,9 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -122,7 +119,6 @@ fun HomeScreen(vm: MainViewModel, state: AlarmState) {
 @Composable
 private fun CarActions() {
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
     val store = remember { WebhookStore(context) }
     var status by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
@@ -134,10 +130,12 @@ private fun CarActions() {
     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ActionId.entries.forEach { id ->
             val accent = if (id == ActionId.DEPART) Color(0xFFF57C00) else Color(0xFF2E9E5B)
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.large,
-                modifier = Modifier.weight(1f).height(88.dp).clip(MaterialTheme.shapes.large).clickable(enabled = !sending) {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            HoldToConfirm(
+                enabled = !sending,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                fill = accent.copy(alpha = 0.35f),
+                modifier = Modifier.weight(1f).height(96.dp),
+                onConfirm = {
                     sending = true
                     status = "${id.label} — envoi…"
                     WebhookClient.fire(store.load(id)) { result ->
@@ -146,11 +144,12 @@ private fun CarActions() {
                         sending = false
                     }
                 },
-            ) {
-                Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            ) { progress ->
+                Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Icon(if (id == ActionId.DEPART) Icons.Default.DirectionsCar else Icons.Default.Home, null, Modifier.size(28.dp), tint = accent)
                     Spacer(Modifier.height(6.dp))
                     Text(id.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(holdHint(progress), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -221,19 +220,18 @@ private fun subtitle(state: AlarmState): String {
 
 @Composable
 private fun StateButton(level: Level, state: AlarmState, modifier: Modifier, onClick: () -> Unit) {
-    val haptics = LocalHapticFeedback.current
     val selected = (state.pending ?: state.level) == level
     val (accent, _) = levelColors(level)
     val container by animateColorAsState(if (selected) accent else MaterialTheme.colorScheme.surfaceContainerHigh, label = "button")
     val content = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
-    Surface(
-        color = container, contentColor = content, shape = MaterialTheme.shapes.large,
-        modifier = modifier.height(104.dp).clip(MaterialTheme.shapes.large).clickable(enabled = state.pending == null && !selected) {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            onClick()
-        },
-    ) {
-        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    HoldToConfirm(
+        enabled = state.pending == null && !selected,
+        color = container, contentColor = content,
+        fill = accent.copy(alpha = 0.45f),
+        modifier = modifier.height(112.dp),
+        onConfirm = onClick,
+    ) { progress ->
+        Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(level.icon(), null, Modifier.size(30.dp), tint = if (selected) Color.White else accent)
             Spacer(Modifier.height(8.dp))
             Text(
@@ -244,6 +242,9 @@ private fun StateButton(level: Level, state: AlarmState, modifier: Modifier, onC
                 },
                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
             )
+            if (!selected) {
+                Text(holdHint(progress), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
