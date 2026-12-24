@@ -1,6 +1,8 @@
 package app.cerbere
 
+import android.content.Intent
 import android.os.Bundle
+import app.cerbere.service.CameraNotifications
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -45,6 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handle(intent)
         setContent {
             CerbereTheme {
                 val state by vm.alarm.collectAsState()
@@ -78,6 +81,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handle(intent)
+    }
+
+    /** A camera notification opens the Caméras tab, then the clip of its event. */
+    private fun handle(intent: Intent?) {
+        val camera = intent?.getStringExtra(CameraNotifications.EXTRA_CAMERA) ?: return
+        vm.showSettings = false
+        vm.tab = 1
+        vm.openRequest = camera to intent.getStringExtra(CameraNotifications.EXTRA_EVENT)
+        intent.removeExtra(CameraNotifications.EXTRA_CAMERA) // not again on a rotation
     }
 
     override fun onStart() {

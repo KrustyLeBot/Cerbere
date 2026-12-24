@@ -48,6 +48,7 @@ object Notifications {
                 enableVibration(false)
             }
         )
+        CameraNotifications.createChannels(nm)
         nm.createNotificationChannel(
             NotificationChannel(CH_REMINDER, "Rappel au déverrouillage", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Demande de désactiver l'alarme quand le téléphone est déverrouillé en mode nuit"

@@ -44,6 +44,27 @@ data class Controls(
     val presets: List<Preset>, val patrols: List<Patrol>, val guard: Guard?,
 )
 
+/**
+ * A notification from the bridge. [kind]: motion, test (with [event]: the photo, and the clip once it arrived),
+ * unreachable, reachable, battery.
+ */
+data class BridgeNotification(
+    val seq: Long, val time: Instant, val kind: String, val camera: String, val title: String, val text: String,
+    val eventId: String?, val photo: String?, val video: String?,
+) {
+    companion object {
+        fun parse(o: JSONObject): BridgeNotification {
+            val e = o.optJSONObject("event")
+            fun JSONObject.str(k: String) = if (!has(k) || isNull(k)) null else optString(k).ifBlank { null }
+            return BridgeNotification(
+                seq = o.getLong("seq"), time = Instant.ofEpochMilli(o.optLong("time")), kind = o.optString("kind"),
+                camera = o.optString("camera"), title = o.optString("title"), text = o.optString("text"),
+                eventId = e?.str("id"), photo = e?.str("photo"), video = e?.str("video"),
+            )
+        }
+    }
+}
+
 /** [code]: the HTTP status when the bridge answered with an error, else 0. */
 class BridgeException(message: String, val code: Int = 0) : IOException(message)
 
@@ -158,6 +179,30 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
     }
 
     fun errorFor(code: Int, body: String = "") = errorMessage(code, body)
+
+    // --- alarm profiles, health, notifications (the bridge's "guard") ---
+
+    suspend fun guard(): GuardState = GuardState.parse(JSONObject(getText("/api/guard")))
+
+    /** POST /api/guard: any of "level", "profiles" (all cameras), "set" (only those named). Returns the new state. */
+    suspend fun updateGuard(body: JSONObject): GuardState = GuardState.parse(JSONObject(postJson("/api/guard", body)))
+
+    suspend fun setProfile(cameraId: String, profile: Map<ProfileSwitch, Setting>): GuardState =
+        updateGuard(JSONObject().put("set", JSONObject().put(cameraId, profileJson(profile))))
+
+    /** The notifications sent after [seq] (the bridge keeps its last 100). */
+    suspend fun notificationsAfter(seq: Long): List<BridgeNotification> {
+        val arr = JSONObject(getText("/api/notifications?after=$seq")).getJSONArray("notifications")
+        return (0 until arr.length()).map { BridgeNotification.parse(arr.getJSONObject(it)) }
+    }
+
+    /** The bridge sends a test notification with the camera's latest clip, the same way as a detection. */
+    suspend fun testNotification(cameraId: String) {
+        postJson("/api/cameras/${enc(cameraId)}/test", JSONObject())
+    }
+
+    /** The event websocket, through the same client (Cloudflare headers + login on the handshake). */
+    fun eventsRequest(): Request = Request.Builder().url(resolve("/api/events")).build()
 
     suspend fun image(path: String): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {

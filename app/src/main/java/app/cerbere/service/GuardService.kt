@@ -49,6 +49,8 @@ class GuardService : Service() {
     private var reconnectJob: Job? = null
     private var idleJob: Job? = null
     private var attempts = 0
+    /** The camera bridge's event stream: its notifications, and the alarm level it needs. */
+    private val bridgeWatch by lazy { BridgeWatch(app, scope) }
 
     private val unlocked = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -66,6 +68,7 @@ class GuardService : Service() {
                     connect()
                 }
                 app.alarm.refresh()
+                bridgeWatch.kick()
             }
         }
     }
@@ -85,6 +88,7 @@ class GuardService : Service() {
             }
         }
         scope.launch { connect() }
+        bridgeWatch.start()
         // A pause covers this night only: once night mode ends, the next one prompts again.
         scope.launch {
             app.alarm.state.collect { if (it.level != null && it.level != Level.PARTIAL) Reminder.clearSnooze(this@GuardService) }
@@ -118,6 +122,7 @@ class GuardService : Service() {
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network) }
         socket?.close(1000, null)
         socket = null
+        bridgeWatch.stop()
         app.alarm.setLive(false)
         scope.cancel()
         super.onDestroy()
@@ -214,6 +219,11 @@ class GuardService : Service() {
             val service = instance ?: return false
             service.foreground(state)
             return true
+        }
+
+        /** The bridge settings changed: connect to it now. */
+        fun kickBridge() {
+            instance?.bridgeWatch?.kick()
         }
 
         fun start(context: Context) {

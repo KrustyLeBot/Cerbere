@@ -62,6 +62,8 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
     var confirmLogout by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
+    // the bridge settings may have changed: connect to its event stream now
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { app.cerbere.service.GuardService.kickBridge() } }
     var reminder by remember { mutableStateOf(Reminder.enabled(context)) }
     var snoozedUntil by remember(tick) { mutableStateOf(Reminder.snoozedUntil(context)) }
     val overlayOk = remember(tick) { Reminder.canShowFullScreen(context) }
@@ -140,6 +142,9 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
                 val store = remember { WebhookStore(context) }
                 ActionId.entries.forEach { id -> WebhookEditor(store, id) }
             }
+
+            SectionTitle("Caméras : profils d'alarme")
+            CameraProfiles(vm)
 
             SectionTitle("Caméras (bridge)")
             SettingsCard { BridgeSettings(vm) }
@@ -223,7 +228,7 @@ private fun BridgeSettings(vm: MainViewModel) {
             result = null
             scope.launch {
                 result = try {
-                    true to vm.bridge.test()
+                    (true to vm.bridge.test()).also { app.cerbere.service.GuardService.kickBridge() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

@@ -26,6 +26,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** 0 = Alarme, 1 = Caméras. */
     var tab by mutableIntStateOf(0)
 
+    /** A camera notification was tapped: camera id and event id (null: just show the cameras). */
+    var openRequest by mutableStateOf<Pair<String, String?>?>(null)
+
     val bridgeConfig get() = app.bridgeConfig
     val bridge get() = app.bridge
 

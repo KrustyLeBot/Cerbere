@@ -81,6 +81,11 @@ import java.util.Locale
 @Composable
 fun CameraScreen(main: MainViewModel, vm: CameraViewModel = viewModel()) {
     LaunchedEffect(Unit) { vm.refresh() }
+    LaunchedEffect(main.openRequest) {
+        val (camera, event) = main.openRequest ?: return@LaunchedEffect
+        main.openRequest = null
+        if (event != null) vm.openEvent(camera, event)
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.refresh() }
 
     Scaffold(

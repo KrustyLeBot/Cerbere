@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.cerbere.CerbereApp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** What is playing in the full-screen player: a recorded clip or the live view of a camera. */
@@ -90,6 +91,31 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun play(clip: Clip, camera: Camera) {
         playing = Playing.ClipPlay(clip, camera.name)
+    }
+
+    /**
+     * From a notification: plays the event's clip. The notification comes with the photo, the clip lands a few
+     * seconds later: wait for it a little, then fall back to the live view if it is still not there.
+     */
+    fun openEvent(cameraId: String, eventId: String) {
+        viewModelScope.launch {
+            try {
+                val camera = cameras.firstOrNull { it.id == cameraId }
+                    ?: bridge.cameras().also { cameras = it }.firstOrNull { it.id == cameraId }
+                    ?: return@launch
+                repeat(5) { attempt ->
+                    val clip = bridge.clips(cameraId, PAGE).firstOrNull { it.id == eventId }
+                    if (clip?.video != null) { play(clip, camera); return@launch }
+                    if (clip == null && attempt > 0) return@repeat
+                    delay(3_000)
+                }
+                live(camera)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "Erreur inconnue"
+            }
+        }
     }
 
     /** Always the main stream: full quality. */
