@@ -196,9 +196,12 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
         return (0 until arr.length()).map { BridgeNotification.parse(arr.getJSONObject(it)) }
     }
 
-    /** The bridge sends a test notification with the camera's latest clip, the same way as a detection. */
-    suspend fun testNotification(cameraId: String) {
-        postJson("/api/cameras/${enc(cameraId)}/test", JSONObject())
+    /**
+     * The bridge sends one notification as a test: [kind] "motion" (with the camera's latest clip, like a
+     * detection), "battery" or "unreachable". Nothing else changes.
+     */
+    suspend fun testNotification(cameraId: String, kind: String) {
+        postJson("/api/cameras/${enc(cameraId)}/test", JSONObject().put("kind", kind))
     }
 
     /** The event websocket, through the same client (Cloudflare headers + login on the handshake). */

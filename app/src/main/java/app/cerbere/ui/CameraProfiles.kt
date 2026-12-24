@@ -3,6 +3,8 @@ package app.cerbere.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,7 +46,7 @@ import java.time.Instant
 
 /**
  * One card per camera with its alarm profile as a matrix: a row per switch (PIR, privacy mode if the camera
- * has one, notifications), a column per alarm level, and "Toujours", which overrides the three levels. Each
+ * has one, notifications), a column per alarm level. Each
  * tap is saved on the bridge at once: the same profile as on the bridge's web page, and the bridge switches
  * the camera itself when the alarm changes.
  */
@@ -78,8 +79,7 @@ fun CameraProfiles(vm: MainViewModel) {
         current.cameras.isEmpty() -> SettingsCard { SettingsHint("Aucune caméra sur le bridge.") }
         else -> {
             SettingsHint(
-                "Pour chaque état de l'alarme, ce que fait la caméra. « Toujours » s'applique quel que soit l'état. " +
-                    "Le bridge règle la caméra à chaque changement d'état" +
+                "Pour chaque état de l'alarme, ce que fait la caméra. Le bridge règle la caméra à chaque changement d'état" +
                     (current.level?.let { " (alarme actuellement : ${it.label.lowercase()})." } ?: "."),
             )
             error?.let { SettingsHint(it, color = MaterialTheme.colorScheme.error) }
@@ -98,18 +98,19 @@ fun CameraProfiles(vm: MainViewModel) {
                                 error = "Non enregistré : ${e.message}"
                             }
                         }
-                    }, onTest = { vm.bridge.testNotification(id) })
+                    }, onTest = { kind -> vm.bridge.testNotification(id, kind) })
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CameraProfileCard(
     id: String, cam: CameraGuard,
     onChange: (Map<ProfileSwitch, Setting>) -> Unit,
-    onTest: suspend () -> Unit,
+    onTest: suspend (String) -> Unit,
 ) {
     // shown at once, saved behind: the bridge's answer replaces it
     var profile by remember(cam) { mutableStateOf(cam.switches.associateWith { cam.setting(it) }) }
@@ -133,20 +134,14 @@ private fun CameraProfileCard(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.weight(LABEL_WEIGHT))
             GuardLevel.entries.forEach { ColumnHead(it.label, Modifier.weight(1f)) }
-            ColumnHead("Toujours", Modifier.weight(1f), accent = true)
         }
         profile.forEach { (s, setting) ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(s.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(LABEL_WEIGHT))
-                val always = setting is Setting.Always
                 GuardLevel.entries.forEach { level ->
-                    Cell(on = setting.isOn(level), dim = always, modifier = Modifier.weight(1f)) {
-                        val levels = setting as? Setting.PerLevel ?: s.default as? Setting.PerLevel ?: Setting.NEVER
-                        update(s, levels.toggled(level))
+                    Cell(on = setting.isOn(level), modifier = Modifier.weight(1f)) {
+                        update(s, setting.perLevel().toggled(level))
                     }
-                }
-                Cell(on = always, always = true, modifier = Modifier.weight(1f)) {
-                    update(s, if (always) s.default else Setting.Always)
                 }
             }
         }
@@ -155,59 +150,61 @@ private fun CameraProfileCard(
     val scope = rememberCoroutineScope()
     var result by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var sending by remember { mutableStateOf(false) }
-    OutlinedButton(
-        onClick = {
-            sending = true
-            result = null
-            scope.launch {
-                result = try {
-                    onTest()
-                    true to "Envoyée : elle arrive dans quelques secondes, avec le dernier clip"
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    false to (e.message ?: e.javaClass.simpleName)
-                } finally {
-                    sending = false
-                }
-            }
-        },
-        enabled = !sending,
-    ) { Text(if (sending) "Envoi…" else "Tester la notification") }
+    val tests = listOfNotNull(
+        "motion" to "Détection",
+        if (cam.hasBattery) "battery" to "Batterie faible" else null,
+        "unreachable" to "Perte de connexion",
+    )
+    SettingsHint("Tester une notification :")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        tests.forEach { (kind, label) ->
+            OutlinedButton(
+                onClick = {
+                    sending = true
+                    result = null
+                    scope.launch {
+                        result = try {
+                            onTest(kind)
+                            true to "Envoyée : elle arrive dans quelques secondes"
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            false to (e.message ?: e.javaClass.simpleName)
+                        } finally {
+                            sending = false
+                        }
+                    }
+                },
+                enabled = !sending,
+            ) { Text(label) }
+        }
+    }
     result?.let { (ok, text) -> SettingsHint(text, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
 }
 
 @Composable
-private fun ColumnHead(text: String, modifier: Modifier, accent: Boolean = false) {
+private fun ColumnHead(text: String, modifier: Modifier) {
     Text(
         text.uppercase(), modifier = modifier, textAlign = TextAlign.Center, fontSize = 10.sp, letterSpacing = 0.3.sp, maxLines = 1,
         overflow = TextOverflow.Visible,
-        color = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
 @Composable
-private fun Cell(on: Boolean, modifier: Modifier, dim: Boolean = false, always: Boolean = false, onClick: () -> Unit) {
+private fun Cell(on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
-        color = when {
-            on && always -> colors.tertiary
-            on -> colors.primary
-            else -> colors.surfaceVariant
-        },
-        modifier = modifier.height(36.dp).alpha(if (dim) 0.35f else 1f),
+        color = if (on) colors.primary else colors.surfaceVariant,
+        modifier = modifier.height(36.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
-                when { always && !on -> "—"; on -> "Oui"; else -> "Non" },
+                if (on) "Oui" else "Non",
                 style = MaterialTheme.typography.labelMedium,
-                color = when {
-                    on && always -> colors.onTertiary
-                    on -> colors.onPrimary
-                    else -> colors.onSurfaceVariant
-                },
+                color = if (on) colors.onPrimary else colors.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 2.dp),
             )
         }

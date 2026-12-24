@@ -18,7 +18,7 @@ sealed interface Setting {
             GuardLevel.ARMED -> armed
         }
 
-        fun toggled(level: GuardLevel) = when (level) {
+        fun toggled(level: GuardLevel): PerLevel = when (level) {
             GuardLevel.DISARMED -> copy(disarmed = !disarmed)
             GuardLevel.NIGHT -> copy(night = !night)
             GuardLevel.ARMED -> copy(armed = !armed)
@@ -26,6 +26,9 @@ sealed interface Setting {
     }
 
     fun isOn(level: GuardLevel) = this is Always || (this as PerLevel)[level]
+
+    /** The three levels; an "always" written before the matrix lost its column reads as on everywhere. */
+    fun perLevel(): PerLevel = this as? PerLevel ?: PerLevel(disarmed = true, night = true, armed = true)
 
     fun toJson(): Any = when (this) {
         Always -> "always"
@@ -70,7 +73,7 @@ enum class ProfileSwitch(val key: String, val label: String, val default: Settin
 
 data class Features(val pir: Boolean?, val privacy: Boolean?, val battery: Boolean?)
 
-data class Health(val reachable: Boolean?, val lastContact: Instant?, val checkedAt: Instant?, val error: String?)
+data class Health(val reachable: Boolean?, val lastContact: Instant?, val checkedAt: Instant?, val error: String?, val battery: Int?)
 
 data class CameraGuard(val features: Features?, val profile: Map<ProfileSwitch, Setting>, val health: Health?) {
     /** The rows to show: a switch the camera is known not to have is left out (privacy only once known). */
@@ -84,6 +87,9 @@ data class CameraGuard(val features: Features?, val profile: Map<ProfileSwitch, 
         }
 
     fun setting(s: ProfileSwitch) = profile[s] ?: s.default
+
+    /** A battery to test the low-battery notification with: known from the health check. */
+    val hasBattery: Boolean get() = features?.battery == true || health?.battery != null
 }
 
 data class GuardState(
@@ -112,7 +118,7 @@ data class GuardState(
             return CameraGuard(
                 features = f?.let { Features(it.bool("pir"), it.bool("privacy"), it.bool("battery")) },
                 profile = ProfileSwitch.entries.mapNotNull { s -> Setting.parse(p?.opt(s.key))?.let { s to it } }.toMap(),
-                health = h?.let { Health(it.bool("reachable"), it.instant("lastContact"), it.instant("checkedAt"), if (it.isNull("error")) null else it.optString("error").ifBlank { null }) },
+                health = h?.let { Health(it.bool("reachable"), it.instant("lastContact"), it.instant("checkedAt"), if (it.isNull("error")) null else it.optString("error").ifBlank { null }, if (it.isNull("battery") || !it.has("battery")) null else it.optInt("battery")) },
             )
         }
 
