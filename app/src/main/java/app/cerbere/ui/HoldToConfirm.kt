@@ -5,7 +5,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +33,9 @@ const val HOLD_MILLIS = 5_000
 /**
  * A button that fires only after being held for [holdMillis]: a tap does nothing. The [fill] colour
  * sweeps left to right while the finger is down, and drains back if it lifts or slides off early,
- * so the user sees how far they are. Lifting, moving out, or scrolling the page all abort.
+ * so the user sees how far they are. Only lifting the finger aborts: the page may scroll, or the
+ * finger drift off the button, and the count carries on (the stock waitForUpOrCancellation gave up
+ * as soon as the list consumed the drag, so a scroll restarted the 5 s).
  *
  * Phone screen only: the car screen keeps its single tap, a driver cannot hold a button for 5 s.
  */
@@ -69,11 +70,20 @@ fun HoldToConfirm(
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         confirm()
                     }
-                    waitForUpOrCancellation()
-                    val completed = !hold.isActive
-                    hold.cancel()
-                    scope.launch {
-                        if (completed) progress.snapTo(0f) else progress.animateTo(0f, tween(250))
+                    try {
+                        // Keep waiting while any finger of this gesture is down, consumed or not and
+                        // wherever it is: the list scrolling under it must not count as letting go.
+                        do {
+                            val event = awaitPointerEvent()
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        // Also runs if the gesture itself is torn down (button disabled mid-hold), so
+                        // a half-held press can never finish on its own afterwards.
+                        val completed = !hold.isActive
+                        hold.cancel()
+                        scope.launch {
+                            if (completed) progress.snapTo(0f) else progress.animateTo(0f, tween(250))
+                        }
                     }
                 }
             },
