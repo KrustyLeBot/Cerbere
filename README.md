@@ -16,7 +16,7 @@ app suite (Synchrotron, Griffonote, Ecoutify, Météorite): same look, same upda
 
 ## Cameras tab
 
-A second tab lists the cameras of `reolink-bridge` (cameras, clip history, live view). The bridge is reached
+A second tab lists the cameras of the camera bridge (`bridge/` in this repo, see its README; image `ghcr.io/krustylebot/cerbere-bridge`) (cameras, clip history, live view). The bridge is reached
 through the Cloudflare tunnel protected by a service token: `CF-Access-Client-Id` / `CF-Access-Client-Secret` go on
 every request, plus the bridge's HTTP Basic login. Settings → Caméras holds those four values and the bridge URL
 (Keystore-encrypted); camera credentials stay on the bridge. Clips play straight from the server (MP4, Range) and the
