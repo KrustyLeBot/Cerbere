@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import app.cerbere.service.Notifications
 import app.cerbere.service.Reminder
+import app.cerbere.service.TriggerNotifications
 import app.cerbere.somfy.AlarmState
 import app.cerbere.suite.AboutSettings
 import app.cerbere.suite.ConfirmDialog
@@ -118,6 +119,17 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
                     else "Android impose une notification discrète pour que Cerbère veille (sans icône dans la barre d'état). Tu peux la masquer : Cerbère continue de veiller.",
                 )
                 if (!offHidden) OutlinedButton(onClick = { context.startActivity(Notifications.offChannelSettings(context)) }) { Text("Masquer quand l'alarme est désactivée") }
+            }
+
+            SectionTitle("Alarme déclenchée")
+            SettingsCard {
+                Text("Intrusion, fumée ou SOS", fontWeight = FontWeight.SemiBold)
+                SettingsHint("Une notification indique le type d'alerte, le capteur et l'heure. Elle sonne au volume des alarmes, même en silencieux.")
+                SettingsHint(
+                    "Le compte Somfy utilisé ici doit recevoir les alertes : d'après les messages de Somfy, un profil « Invité » reçoit " +
+                        "les changements d'état mais pas les déclenchements. Utilise un compte propriétaire.",
+                )
+                OutlinedButton(onClick = { TriggerNotifications.test(context) }) { Text("Tester la notification") }
             }
 
             SectionTitle("Arrière-plan")

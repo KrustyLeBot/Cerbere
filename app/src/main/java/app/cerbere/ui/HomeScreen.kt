@@ -72,6 +72,7 @@ import app.cerbere.car.ActionId
 import app.cerbere.car.WebhookClient
 import app.cerbere.car.WebhookStore
 import app.cerbere.service.Reminder
+import app.cerbere.service.TriggerNotifications
 import app.cerbere.somfy.AlarmState
 import app.cerbere.somfy.Level
 import app.cerbere.suite.SuiteBanner
@@ -105,6 +106,7 @@ fun HomeScreen(vm: MainViewModel, state: AlarmState) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).wrapContentWidth().widthIn(max = 640.dp)) {
                 UpdateBanner(vm.updates)
                 state.error?.let { SuiteBanner(it, tone = Tone.Error, icon = Icons.Default.ErrorOutline) }
+                TriggerBanners(vm, state)
                 PermissionBanners()
                 Hero(state, heroHeight, Modifier.padding(horizontal = 16.dp, vertical = m.heroPad))
                 Text(
@@ -287,6 +289,19 @@ private fun StateButton(level: Level, state: AlarmState, m: HomeMetrics, modifie
             if (!selected) {
                 Text(holdHint(progress), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+/** What set the alarm off, kept after it stopped so nobody misses it, until "OK". */
+@Composable
+private fun TriggerBanners(vm: MainViewModel, state: AlarmState) {
+    state.triggers.forEachIndexed { i, t ->
+        val at = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(t.startedAt))
+        val text = listOfNotNull(t.source.ifBlank { null }, at, t.endedAt?.let { "terminé à ${TriggerNotifications.time(it)}" })
+            .joinToString(" · ")
+        SuiteBanner(text, tone = if (t.active) Tone.Error else Tone.Accent, title = t.kind.label, icon = Icons.Default.ErrorOutline) {
+            if (i == 0) TextButton(onClick = { vm.dismissTriggers() }) { Text("OK") }
         }
     }
 }

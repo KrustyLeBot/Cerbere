@@ -3,6 +3,7 @@ package app.cerbere
 import android.content.Intent
 import android.os.Bundle
 import app.cerbere.service.CameraNotifications
+import app.cerbere.service.TriggerNotifications
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -89,8 +90,13 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
-    /** A camera notification opens the Caméras tab, then the clip of its event. */
+    /** An alarm notification opens the Alarme tab; a camera one opens the Caméras tab, then the clip of its event. */
     private fun handle(intent: Intent?) {
+        if (intent?.getBooleanExtra(TriggerNotifications.EXTRA_ALARM, false) == true) {
+            vm.showSettings = false
+            vm.tab = 0
+            intent.removeExtra(TriggerNotifications.EXTRA_ALARM)
+        }
         val camera = intent?.getStringExtra(CameraNotifications.EXTRA_CAMERA) ?: return
         vm.showSettings = false
         vm.tab = 1

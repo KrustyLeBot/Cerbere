@@ -37,6 +37,7 @@ class SomfyApi(private val http: OkHttpClient, private val vault: Vault) {
     private var blockedUntil = 0L
     private var cachedSite: Site? = null
     private var cachedAt = 0L
+    private var cachedDevices = emptyList<Device>()
 
     val loggedIn: Boolean get() = vault[Vault.EMAIL] != null && vault[Vault.PASSWORD] != null
 
@@ -50,6 +51,7 @@ class SomfyApi(private val http: OkHttpClient, private val vault: Vault) {
     fun chooseSite(site: Site) {
         vault.put(Vault.SITE_ID to site.id, Vault.SITE_NAME to site.name)
         cachedSite = null
+        cachedDevices = emptyList()
     }
 
     val email: String? get() = vault[Vault.EMAIL]
@@ -59,6 +61,7 @@ class SomfyApi(private val http: OkHttpClient, private val vault: Vault) {
     fun logout() {
         vault.clear()
         cachedSite = null
+        cachedDevices = emptyList()
     }
 
     /** The chosen site, from memory when it was read less than [READ_CACHE_MS] ago (unless [force]d). */
@@ -78,6 +81,14 @@ class SomfyApi(private val http: OkHttpClient, private val vault: Vault) {
         authorized("PUT", "/v3/site/$id/security", JSONObject().put("status", level.raw).toString().toRequestBody(JSON))
         cachedSite = cachedSite?.copy(level = level)
         cachedAt = System.currentTimeMillis()
+    }
+
+    /** The installation's devices, for their names; read again only when one of [ids] is not known yet. */
+    suspend fun devices(ids: List<String>): List<Device> = lock.withLock {
+        if (cachedDevices.map { it.id }.containsAll(ids)) return cachedDevices
+        val id = siteId ?: throw LoginRequired("Aucune installation choisie")
+        cachedDevices = TriggerJson.devices(authorized("GET", "/v3/site/$id/device"))
+        cachedDevices
     }
 
     /** Remembers a level pushed by the websocket, so the next read can come from memory. */

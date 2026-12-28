@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.cerbere.service.GuardService
+import app.cerbere.service.TriggerNotifications
 import app.cerbere.somfy.Level
 import app.cerbere.somfy.Site
 import app.cerbere.somfy.SomfyException
@@ -83,6 +84,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Survives the screen: a change sent just before leaving the app still goes through. */
     fun set(level: Level) {
         app.scope.launch { app.alarm.set(level) }
+    }
+
+    fun dismissTriggers() {
+        app.alarm.dismissTriggers()
+        TriggerNotifications.cancel(app)
     }
 
     fun refresh(force: Boolean = false) {

@@ -12,6 +12,8 @@ app suite (Synchrotron, Griffonote, Ecoutify, Météorite): same look, same upda
   stays (put back if swiped away) with a "Désactiver" button, and every time the phone is unlocked a full-screen prompt asks to disarm (needs "display
   over other apps"; without it the prompt comes as a notification). It can be turned off in Settings. The prompt can
   be paused for 30 min, 1 h or 2 h while using the phone in the evening; the pause ends when night mode does.
+- **Says what set the alarm off**: intrusion, smoke or SOS, with the sensor's name and the time, as a notification
+  on the phone's alarm volume and a banner on the alarm page. "Tester la notification" in Settings.
 - **Live**: changes made anywhere (keypad, Somfy's app, another phone) show within a second.
 
 ## Cameras tab
@@ -63,8 +65,13 @@ the community and proven live by the Homey app (`KrustyLeBot/zigbidouillehomeyap
 - Pacing: reads younger than 20 s are served from memory, a 429/503 stops every call for the delay
   Somfy asks (30 s to 15 min), calls are serialized.
 
-Use a **guest** account created for Cerbère in the Somfy Protect app: it can arm and disarm (by
-design, guests must be able to switch the alarm off) but cannot change the installation or users.
+- The same socket pushes `alarm.trespass` and `alarm.panic` (`device_id`, `device_type`), `alarm.domestic.fire`
+  (`devices` list), `alarm.end` and `alarm.domestic.fire.end`; names come from `GET /v3/site/{id}/device`
+  (`somfy/Trigger.kt`). Payloads taken from Minims/SomfyProtect2MQTT, not yet seen live here.
+
+**Which account**: each pushed message lists the profiles it is for. `security.level.change` includes `guest`,
+the `alarm.*` samples do not (owner, admin, custom, family, neighbor). So a guest account can arm and disarm but
+most likely never hears that the alarm went off: use an **owner** account in Cerbère.
 Email, password and tokens are encrypted with an Android Keystore key and never leave the phone
 except to Somfy.
 

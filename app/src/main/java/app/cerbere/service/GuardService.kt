@@ -13,11 +13,14 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import app.cerbere.CerbereApp
+import app.cerbere.somfy.AlarmEvent
 import app.cerbere.somfy.AlarmState
 import app.cerbere.somfy.Level
 import app.cerbere.somfy.LoginRequired
 import app.cerbere.somfy.SomfyApi
 import app.cerbere.somfy.SomfyJson
+import app.cerbere.somfy.TriggerJson
+import app.cerbere.somfy.TriggerKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -182,8 +185,11 @@ class GuardService : Service() {
                     dropped(webSocket, forceRefresh = true)
                     return@launch
                 }
-                val (site, level) = SomfyJson.levelChange(text) ?: return@launch
-                if (site == app.api.siteId) app.alarm.pushed(level)
+                val (site, level) = SomfyJson.levelChange(text) ?: return@launch alarmEvent(text)
+                if (site != app.api.siteId) return@launch
+                app.alarm.pushed(level)
+                // Disarming stops an intrusion or an SOS, even if Somfy's own "end" message gets lost.
+                if (level == Level.DISARMED) ended(setOf(TriggerKind.INTRUSION, TriggerKind.SOS))
             }
         }
 
@@ -195,6 +201,25 @@ class GuardService : Service() {
             Log.w(TAG, "event stream failed: ${t.javaClass.simpleName}")
             scope.launch { dropped(webSocket, forceRefresh = response?.code == 401) }
         }
+    }
+
+    /** The alarm went off or stopped: notify at once, then again silently with the sensor's name. */
+    private suspend fun alarmEvent(text: String) {
+        val event = TriggerJson.event(text) ?: return
+        if (event.site != app.api.siteId) return
+        when (event) {
+            is AlarmEvent.Ended -> ended(event.kinds)
+            is AlarmEvent.Started -> {
+                if (!app.alarm.triggered(event.trigger)) return
+                TriggerNotifications.show(this, event.trigger, app.alarm.state.value.level, alert = true)
+                val named = app.alarm.nameSource(event.trigger) ?: return
+                TriggerNotifications.show(this, named, app.alarm.state.value.level, alert = false)
+            }
+        }
+    }
+
+    private fun ended(kinds: Set<TriggerKind>) = app.alarm.ended(kinds).forEach {
+        TriggerNotifications.show(this, it, app.alarm.state.value.level, alert = false)
     }
 
     private fun dropped(ws: WebSocket, forceRefresh: Boolean) {
