@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import app.cerbere.security.Vault
+import app.cerbere.somfy.Level
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -11,13 +12,26 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-/** The two car tiles. The store, the settings card and the Android Auto grid all derive from this. */
+/** Every webhook. [CAR] ones are tapped (Android Auto tiles, home page); [NIGHT] ones follow a level change made from Cerbère. */
 enum class ActionId(val key: String, val label: String) {
     DEPART("depart", "DÉPART"),
-    ARRIVEE("arrivee", "ARRIVÉE");
+    ARRIVEE("arrivee", "ARRIVÉE"),
+    NIGHT_ON("night_on", "Mode nuit activé"),
+    NIGHT_OFF("night_off", "Sortie du mode nuit");
 
     companion object {
-        fun fromKey(key: String?): ActionId? = entries.firstOrNull { it.key == key }
+        val CAR = listOf(DEPART, ARRIVEE)
+        val NIGHT = listOf(NIGHT_ON, NIGHT_OFF)
+
+        fun carFromKey(key: String?): ActionId? = CAR.firstOrNull { it.key == key }
+
+        /** The webhook for a change [from] one level [to] another; null when night mode neither starts nor ends. */
+        fun forChange(from: Level?, to: Level): ActionId? = when {
+            from == to -> null
+            to == Level.PARTIAL -> NIGHT_ON
+            from == Level.PARTIAL -> NIGHT_OFF
+            else -> null
+        }
     }
 }
 

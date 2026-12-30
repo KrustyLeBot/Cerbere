@@ -152,7 +152,18 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
                         "(ton Flow Homey), sans passer par l'API Somfy. Le HTTPS est obligatoire.",
                 )
                 val store = remember { WebhookStore(context) }
-                ActionId.entries.forEach { id -> WebhookEditor(store, id) }
+                ActionId.CAR.forEach { id -> WebhookEditor(store, id) }
+            }
+
+            SectionTitle("Webhooks du mode nuit")
+            SettingsCard {
+                SettingsHint(
+                    "Appelés quand tu actives ou quittes le mode nuit depuis Cerbère : l'app, le widget, l'écran au déverrouillage " +
+                        "ou le bouton de la notification. Un changement fait ailleurs (clavier, badge, app Somfy) n'appelle rien. " +
+                        "Laisse vide pour ne rien envoyer. Le HTTPS est obligatoire.",
+                )
+                val store = remember { WebhookStore(context) }
+                ActionId.NIGHT.forEach { id -> WebhookEditor(store, id) }
             }
 
             SectionTitle("Caméras : profils d'alarme")
@@ -180,7 +191,7 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
 @Composable
 private fun WebhookEditor(store: WebhookStore, id: ActionId) {
     var config by remember { mutableStateOf(store.load(id)) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf(store.lastResult(id)?.let { "Dernier envoi : $it" }) }
     fun change(next: ActionConfig) { config = next; store.save(next) }
     Text(id.label, fontWeight = FontWeight.SemiBold)
     OutlinedTextField(

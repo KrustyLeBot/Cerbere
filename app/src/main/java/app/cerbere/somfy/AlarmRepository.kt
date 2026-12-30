@@ -24,7 +24,13 @@ data class AlarmState(
     val triggers: List<Trigger> = emptyList(),
 )
 
-class AlarmRepository(context: Context, private val api: SomfyApi, private val onChange: (AlarmState) -> Unit) {
+class AlarmRepository(
+    context: Context,
+    private val api: SomfyApi,
+    /** A level sent from Cerbère (app, widget, prompt, notification) was accepted: previous level, new level. Never for a pushed change. */
+    private val onSwitched: (Level?, Level) -> Unit,
+    private val onChange: (AlarmState) -> Unit,
+) {
     private val prefs = context.getSharedPreferences("alarm", Context.MODE_PRIVATE)
 
     private val _state = MutableStateFlow(
@@ -69,10 +75,13 @@ class AlarmRepository(context: Context, private val api: SomfyApi, private val o
     /** Sends a level; true once Somfy accepted it. */
     suspend fun set(level: Level): Boolean {
         if (!_state.value.loggedIn || _state.value.pending != null) return false
+        // Read now: the websocket may push the new level before Somfy's answer comes back.
+        val previous = _state.value.level
         publish { it.copy(pending = level, error = null) }
         return try {
             api.setLevel(level)
             publish { it.copy(level = level, pending = null, updatedAt = System.currentTimeMillis()) }
+            onSwitched(previous, level)
             true
         } catch (e: CancellationException) {
             publish { it.copy(pending = null) }

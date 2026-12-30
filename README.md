@@ -16,6 +16,10 @@ app suite (Synchrotron, Griffonote, Ecoutify, Météorite): same look, same upda
   on the phone's alarm volume and a banner on the alarm page. "Tester la notification" in Settings.
 - **Live**: changes made anywhere (keypad, Somfy's app, another phone) show within a second.
 
+- **Night mode webhooks**: Settings → Webhooks du mode nuit holds two URLs, called when night mode is turned on, and
+  when it is left (disarmed or fully armed), only for a change made from Cerbère (app, widget, unlock prompt,
+  notification button), once Somfy accepted it. The keypad, a badge or Somfy's own app never call them.
+
 ## Cameras tab
 
 A second tab lists the cameras of the camera bridge (`bridge/` in this repo, see its README; image `ghcr.io/krustylebot/cerbere-bridge`) (cameras, clip history, live view). The bridge is reached

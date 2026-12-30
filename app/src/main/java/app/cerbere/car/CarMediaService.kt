@@ -67,7 +67,7 @@ class CarMediaService : MediaBrowserServiceCompat() {
     }
 
     override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaItem>>) {
-        result.sendResult(if (parentId == ROOT_ID) ActionId.entries.map(::mediaItem).toMutableList() else mutableListOf())
+        result.sendResult(if (parentId == ROOT_ID) ActionId.CAR.map(::mediaItem).toMutableList() else mutableListOf())
     }
 
     private fun mediaItem(id: ActionId): MediaItem {
@@ -87,7 +87,7 @@ class CarMediaService : MediaBrowserServiceCompat() {
     }
 
     private fun handleTap(mediaId: String?) {
-        val action = ActionId.fromKey(mediaId) ?: return
+        val action = ActionId.carFromKey(mediaId) ?: return
         // Answer SYNCHRONOUSLY, before returning: with no usable state Android Auto opens "now playing"
         // and waits for a STATE_PLAYING that never comes (endless spinner). STATE_ERROR is the only
         // channel it reads without opening the player, so it carries our feedback.

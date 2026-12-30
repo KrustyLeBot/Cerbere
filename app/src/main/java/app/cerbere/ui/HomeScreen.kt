@@ -157,7 +157,7 @@ private fun CarActions(m: HomeMetrics) {
     // Short buttons put the icon beside the text: stacked, it would not fit 64 dp.
     val short = m.carButton < 80.dp
     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        ActionId.entries.forEach { id ->
+        ActionId.CAR.forEach { id ->
             val accent = if (id == ActionId.DEPART) Color(0xFFF57C00) else Color(0xFF2E9E5B)
             HoldToConfirm(
                 enabled = !sending,
