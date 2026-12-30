@@ -77,7 +77,7 @@ function clientAddress(req) {
 
 const mediaUrl = (rel) => `/media/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
-function startApi({ port, htpasswd, library, version, neolink = null, guard = null, liveWaitMs = 25000 }) {
+function startApi({ port, htpasswd, library, version, neolink = null, guard = null, previews = null, liveWaitMs = 25000 }) {
   const sessions = new Sessions();
   const authenticate = (req) => htpasswd.checkHeader(req.headers.authorization) || sessions.user(req);
 
@@ -96,6 +96,17 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     if (guard) guard.notePir(id, value.enabled);
     return entry;
   };
+  // The most recent picture of a camera: its last detection photo, or the last
+  // one taken from its feed (previews.js). The time in the feed picture's URL
+  // makes each one a new address, so clients may cache them.
+  const pictureOf = (c) => {
+    const event = c.latest && (c.latest.photo ? c.latest : library.list(c.id, { limit: 200 }).find((e) => e.photo));
+    const shot = previews && previews.get(c.id);
+    if (shot && !(event && event.time >= shot.time)) {
+      return { snapshot: `/api/cameras/${encodeURIComponent(c.id)}/preview.jpg?t=${shot.time}`, snapshotAt: shot.time };
+    }
+    return event ? { snapshot: mediaUrl(event.photo), snapshotAt: event.time } : { snapshot: null, snapshotAt: null };
+  };
   // `state` is neolink's view of the camera (online, asleep, battery), when
   // neolink runs and knows it under the same name as the camera's folder.
   const cameraJson = (c, state) => {
@@ -106,7 +117,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     name: c.id,
     events: c.events,
     latest: c.latest ? eventJson(c.latest) : null,
-    snapshot: c.latest && c.latest.photo ? mediaUrl(c.latest.photo) : null,
+    ...pictureOf(c),
     live: Boolean(neolink),
     online: state ? state.online : null,
     asleep: state ? state.asleep : null,
@@ -228,6 +239,15 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
         cameras: library.cameras().map((c) => cameraJson(c, states.get(c.id))),
       }));
     }
+    const preview = /^\/api\/cameras\/([^/]+)\/preview\.jpg$/.exec(url.pathname);
+    if (preview) {
+      const shot = previews && previews.get(decodeURIComponent(preview[1]));
+      if (!shot) return send(res, 404, { error: 'not found' });
+      res.writeHead(200, {
+        'Content-Type': 'image/jpeg', 'Content-Length': shot.jpeg.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff',
+      });
+      return res.end(shot.jpeg);
+    }
     const pir = /^\/api\/cameras\/([^/]+)\/pir$/.exec(url.pathname);
     if (pir) return readPir(res, decodeURIComponent(pir[1]));
     const controls = /^\/api\/cameras\/([^/]+)\/controls$/.exec(url.pathname);
@@ -289,10 +309,12 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       liveSockets.add(client);
       let upstream = null;
       let closed = false;
+      let unwatch = null;
       const end = (code, reason) => {
         if (closed) return;
         closed = true;
         liveSockets.delete(client);
+        if (unwatch) unwatch();
         if (upstream) upstream.terminate();
         // 4xxx codes are ours to define: the page shows the reason
         if (client.readyState === 1) client.close(code || 1000, (reason || '').slice(0, 120));
@@ -304,6 +326,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       });
       client.on('error', () => end());
       const relay = (data, isBinary) => {
+        if (isBinary && !unwatch && !closed && previews) unwatch = previews.watch(camera);
         if (client.readyState === 1) client.send(data, { binary: isBinary });
       };
       neolink.openStream(camera, stream, relay).then((ws) => {
@@ -510,10 +533,12 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     let upstream = null;
     let started = false;
     let done = false;
+    let unwatch = null;
     const finish = (status, message) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      if (unwatch) unwatch();
       if (upstream) upstream.terminate();
       if (!started) send(res, status || 503, { error: message || 'la caméra ne répond pas' });
       else res.end();
@@ -534,6 +559,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       if (!started) {
         started = true;
         clearTimeout(timer);
+        if (previews) unwatch = previews.watch(camera);
         // one small fragment per frame: nothing may hold them back (no proxy
         // buffering, no compression, no Nagle delay on the socket)
         if (res.socket) res.socket.setNoDelay(true);

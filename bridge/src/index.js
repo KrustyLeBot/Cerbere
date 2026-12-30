@@ -22,6 +22,7 @@ const { Htpasswd } = require('./htpasswd');
 const { startApi } = require('./api');
 const { Neolink } = require('./neolink');
 const { Guard } = require('./guard');
+const { Previews } = require('./previews');
 const { version } = require('../package.json');
 
 const config = {
@@ -48,21 +49,29 @@ async function main() {
   if (neolink && !(config.username && config.password)) {
     log.warn('bridge', 'BRIDGE_USERNAME / BRIDGE_PASSWORD not set: neolink\'s web API stays open to the LAN');
   }
-  if (neolink) {
-    // neolink's cameras are cameras of the bridge too, even with no FTP folder
-    // (live only): kept fresh without waiting for a page to ask
-    neolink.onCameras = (names) => library.setKnown(names);
-    neolink.status().catch(() => {}); // early sign-in, creates neolink's admin if needed
-    setInterval(() => neolink.status().catch(() => {}), 5 * 60 * 1000).unref();
-  }
   // health checks, alarm profiles and the alarm app's notifications
   // a writable folder for the profiles and the alarm level; absent (read-only container): memory only
   const stateDir = path.dirname(process.env.STATE_FILE || '/data/guard.json');
   const stateFile = fs.existsSync(stateDir) ? (process.env.STATE_FILE || '/data/guard.json') : null;
   if (!stateFile) log.warn('bridge', `${stateDir} is not mounted: the alarm profiles are kept in memory only (the app restores them)`);
   const guard = new Guard({ library, neolink, stateFile, lowBattery: Number(process.env.LOW_BATTERY) || 20 });
+  // the last picture of each camera's feed; privacy mode would only give a black one
+  const previews = new Previews({
+    neolink, dir: stateFile ? path.join(stateDir, 'previews') : null, skip: (camera) => guard.desired(camera).privacy === true,
+  });
+  if (neolink) {
+    neolink.onAwake = (camera) => previews.onAwake(camera);
+    // neolink's cameras are cameras of the bridge too, even with no FTP folder
+    // (live only): kept fresh without waiting for a page to ask
+    neolink.onCameras = (names, states) => {
+      library.setKnown(names);
+      guard.onStates(states);
+    };
+    neolink.status().catch(() => {}); // early sign-in, creates neolink's admin if needed
+    setInterval(() => neolink.status().catch(() => {}), 5 * 60 * 1000).unref();
+  }
   guard.start();
-  const api = await startApi({ port: config.httpPort, htpasswd, library, version, neolink, guard });
+  const api = await startApi({ port: config.httpPort, htpasswd, library, version, neolink, guard, previews });
 
   log.info('bridge', `reolink-bridge ${version} up, reading ${path.resolve(config.camerasDir)}`);
 

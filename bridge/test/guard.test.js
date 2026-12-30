@@ -200,3 +200,41 @@ test('state survives a restart when a state file is given', () => {
   // no state file: memory only, the app restores
   assert.equal(new Guard({ library: fakeLibrary(), neolink: null }).profilesAt, null);
 });
+
+test('a camera left out of the health check: not woken, no alert, its profile waits until it is back', async () => {
+  const neolink = fakeNeolink();
+  const guard = new Guard({ library: fakeLibrary(['Chats', 'Floodlight']), neolink, recheckMs: 5, retryMs: 20 });
+  const out = notes(guard);
+  neolink.cam('Chats').up = false;
+  await guard.check('Chats');
+  assert.deepEqual(out.map((n) => n.kind), ['unreachable']);
+  assert.equal(guard.update({ level: 'disarmed', set: { Chats: { health: 'never' } } }), null);
+  assert.equal(guard.cameraState('Chats').health.reachable, null, 'no longer shown as unreachable');
+  neolink.calls.length = 0;
+  await guard.checkAll();
+  await sleep(20);
+  assert.deepEqual(neolink.calls, ['health Floodlight']);
+  assert.equal(out.length, 1);
+
+  // off when the level changes: tried once, after the other cameras, then only when neolink sees it again
+  const setPir = neolink.setPir;
+  neolink.setPir = async (c, on) => {
+    if (neolink.cam(c).up) return setPir(c, on);
+    neolink.calls.push(`failed ${c}`);
+    throw new Error('la caméra ne répond pas');
+  };
+  neolink.calls.length = 0;
+  guard.update({ level: 'armed', set: { Chats: { pir: 'always' }, Floodlight: { pir: 'always' } } }); // no `health` key: kept
+  await guard.queue;
+  await sleep(50);
+  assert.equal(guard.profiles.get('Chats').health, 'never');
+  assert.deepEqual(neolink.calls, ['pir Floodlight true', 'failed Chats']);
+  guard.onStates(new Map([['Chats', { online: false }]]));
+  await guard.queue;
+  assert.equal(neolink.calls.length, 2);
+  neolink.cam('Chats').up = true;
+  guard.onStates(new Map([['Chats', { online: true }]]));
+  await guard.queue;
+  assert.equal(neolink.calls[2], 'pir Chats true');
+  guard.stop();
+});

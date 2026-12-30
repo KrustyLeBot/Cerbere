@@ -23,6 +23,8 @@ const STATUS_TTL = 15000;
 // A sleeping battery camera needs a few seconds to wake up and log in.
 const WAKE_TIMEOUT = 25000;
 const WAKE_RETRY = 1000;
+// neolink itself waits up to 8 s for each part of the camera's JPEG.
+const SNAPSHOT_TIMEOUT = 15000;
 
 // How a camera's light is switched, as neolink's own Home Assistant bridge does
 // it: a floodlight, or a spotlight without a white-LED HTTP API (the Solar
@@ -65,7 +67,8 @@ class Neolink {
     this.token = null;
     this.statusCache = null; // { at, cameras: Map }
     this.statusRefresh = null; // the request in flight, shared by concurrent callers
-    this.onCameras = null; // (names) => void, after every successful camera listing
+    this.onAwake = null; // (camera) => promise, each time a command found or made a camera awake
+    this.onCameras = null; // (names, states) => void, after every successful camera listing
   }
 
   async call(method, path, body, withToken = true) {
@@ -173,12 +176,17 @@ class Neolink {
   // wakes it. neolink may send the stream's first (JSON) message at once from
   // what it remembers, before the camera is really back, so `fn` is tried again
   // every second until it stops answering 503, with the stream held open so the
-  // camera stays up. The stream is closed right after: the camera can sleep.
+  // camera stays up. The stream is closed once `onAwake` is done with the camera
+  // (the caller does not wait for that): the camera can then sleep.
   async awake(camera, fn) {
     const first = await fn();
-    if (first.status !== 503) return first;
+    if (first.status !== 503) {
+      if (first.status === 200) this.awakeHook(camera);
+      return first;
+    }
     const deadline = Date.now() + WAKE_TIMEOUT;
     let ws = null;
+    let hook = null;
     let closed = null; // the reason, once neolink ends the stream
     try {
       ws = await this.openSocket('/api/stream', { path: `/${camera}/subStream` }, camera, null);
@@ -187,13 +195,43 @@ class Neolink {
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, WAKE_RETRY));
         const res = await fn();
-        if (res.status !== 503) return res;
+        if (res.status !== 503) {
+          hook = this.awakeHook(camera);
+          return res;
+        }
         if (closed) throw Object.assign(new Error(closed), { status: 503 });
         if (Date.now() > deadline) throw Object.assign(new Error('la caméra ne s’est pas réveillée à temps'), { status: 503 });
       }
     } finally {
-      if (ws) ws.terminate();
+      if (ws) Promise.resolve(hook).then(() => ws.terminate());
     }
+  }
+
+  awakeHook(camera) {
+    return this.onAwake ? this.onAwake(camera).catch(() => {}) : null;
+  }
+
+  // A still taken by the camera now: { time, jpeg }. neolink never wakes a
+  // sleeping camera for one (503), and maxStale=0 keeps it from answering with
+  // an old picture instead.
+  async snapshot(camera) {
+    const get = () => this.fetch(`${this.url}/api/cameras/${encodeURIComponent(camera)}/snapshot.jpg?maxAge=2&maxStale=0`, {
+      headers: this.token ? { Authorization: `Bearer ${this.token}` } : {},
+      signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT),
+    });
+    await this.session();
+    let res = await get();
+    if (res.status === 401 && this.username) {
+      await this.session(true);
+      res = await get();
+    }
+    if (res.status !== 200) {
+      const data = await res.json().catch(() => null);
+      throw Object.assign(new Error((data && data.error) || `neolink HTTP ${res.status}`), { status: res.status });
+    }
+    const jpeg = Buffer.from(await res.arrayBuffer());
+    if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new Error('neolink gave no JPEG');
+    return { time: Date.now() - (Number(res.headers.get('x-snapshot-age')) || 0) * 1000, jpeg };
   }
 
   // The PIR (motion sensor) switch, read on the camera itself, never from a
@@ -332,7 +370,7 @@ class Neolink {
           streams: (c.streams || []).map((s) => s.kind),
         });
       }
-      if (this.onCameras) this.onCameras([...cameras.keys()]);
+      if (this.onCameras) this.onCameras([...cameras.keys()], cameras);
     } catch (err) {
       log.warn('neolink', `camera state unavailable: ${err.message}`);
     }

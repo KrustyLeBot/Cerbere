@@ -64,11 +64,14 @@ enum class GuardLevel(val raw: String, val label: String) {
     }
 }
 
-/** The three switches of a profile; null = not managed (the bridge leaves that switch alone). */
+/** The switches of a profile; null = not managed (the bridge leaves that switch alone). */
 enum class ProfileSwitch(val key: String, val label: String, val default: Setting) {
     PIR("pir", "Détection (PIR)", Setting.PerLevel(disarmed = false, night = true, armed = true)),
     PRIVACY("privacy", "Mode privé", Setting.NEVER),
     NOTIFY("notify", "Notifications", Setting.PerLevel(disarmed = false, night = true, armed = true)),
+
+    /** The bridge's health check: off for a camera often switched off (not woken, never "unreachable"). */
+    HEALTH("health", "Contrôle toutes les 3 h", Setting.PerLevel(disarmed = true, night = true, armed = true)),
 }
 
 data class Features(val pir: Boolean?, val privacy: Boolean?, val battery: Boolean?)
@@ -82,7 +85,7 @@ data class CameraGuard(val features: Features?, val profile: Map<ProfileSwitch, 
             when (it) {
                 ProfileSwitch.PIR -> features?.pir != false
                 ProfileSwitch.PRIVACY -> features?.privacy == true
-                ProfileSwitch.NOTIFY -> true
+                ProfileSwitch.NOTIFY, ProfileSwitch.HEALTH -> true
             }
         }
 
@@ -138,7 +141,7 @@ fun profileJson(profile: Map<ProfileSwitch, Setting>): JSONObject =
 class GuardStore(context: Context) {
     private val prefs = context.getSharedPreferences("camera_guard", Context.MODE_PRIVATE)
 
-    /** { camera: { notify, pir, privacy } }, as last read from the bridge; null if never. */
+    /** { camera: { notify, pir, privacy, health } }, as last read from the bridge; null if never. */
     var profiles: JSONObject?
         get() = prefs.getString("profiles", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
         set(v) { prefs.edit().putString("profiles", v?.toString()).apply() }

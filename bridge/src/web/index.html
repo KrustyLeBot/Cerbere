@@ -131,7 +131,7 @@ async function showCameras() {
   }
   const grid = el('div', { class: 'cameras' });
   for (const c of cameras) {
-    const shot = c.latest && c.latest.photo ? el('img', { class: 'shot', src: c.latest.photo, loading: 'lazy', alt: '' }) : el('div', { class: 'shot' });
+    const shot = c.snapshot ? el('img', { class: 'shot', src: c.snapshot, loading: 'lazy', alt: '' }) : el('div', { class: 'shot' });
     const last = c.latest ? 'Dernier : ' + ago(c.latest.time) : 'Aucun événement';
     const pills = el('div', { class: 'pills' });
     if (c.battery !== null && c.battery !== undefined) pills.append(el('span', { class: 'pill', text: '🔋 ' + c.battery + ' %' + (c.charging ? ' ⚡' : '') }));
@@ -178,7 +178,7 @@ function testRow(cameraId, battery) {
 // which switches the camera itself when the alarm level changes.
 const LEVELS = [['disarmed', 'Désactivée'], ['night', 'Nuit'], ['armed', 'Activée']];
 const LEVEL_NAMES = { disarmed: 'désactivée', night: 'mode nuit', armed: 'activée' };
-const DEFAULTS = { notify: { disarmed: false, night: true, armed: true }, pir: { disarmed: false, night: true, armed: true }, privacy: { disarmed: false, night: false, armed: false } };
+const DEFAULTS = { notify: { disarmed: false, night: true, armed: true }, pir: { disarmed: false, night: true, armed: true }, privacy: { disarmed: false, night: false, armed: false }, health: { disarmed: true, night: true, armed: true } };
 const asLevels = (v, key) => (v === 'always' ? { disarmed: true, night: true, armed: true }
   : v === 'never' ? { disarmed: false, night: false, armed: false } : v || DEFAULTS[key]);
 
@@ -186,7 +186,7 @@ function profileBox(cameraId) {
   const cam = (guardState.cameras || {})[cameraId] || {};
   const features = cam.features || {};
   const profile = { ...(cam.profile || {}) };
-  const rows = [['pir', 'Détection (PIR)'], ['privacy', 'Mode privé'], ['notify', 'Notifications']]
+  const rows = [['pir', 'Détection (PIR)'], ['privacy', 'Mode privé'], ['notify', 'Notifications'], ['health', 'Contrôle toutes les 3 h']]
     .filter(([key]) => (key === 'pir' ? features.pir !== false : key === 'privacy' ? features.privacy === true : true));
   for (const [key] of rows) if (profile[key] === undefined) profile[key] = DEFAULTS[key];
   const status = el('span', { class: 'muted' });
@@ -231,7 +231,8 @@ function profileBox(cameraId) {
     paint();
   }
   const h = cam.health;
-  const health = !h ? 'Santé : pas encore vérifiée'
+  const unchecked = guardState.level && !asLevels(profile.health, 'health')[guardState.level];
+  const health = unchecked ? 'Santé : non contrôlée' : !h ? 'Santé : pas encore vérifiée'
     : h.reachable === false ? 'Injoignable' + (h.lastContact ? ' · dernier contact ' + ago(h.lastContact) : '')
     : 'Joignable · vérifiée ' + ago(h.checkedAt || h.lastContact);
   const level = guardState.level ? 'Alarme ' + LEVEL_NAMES[guardState.level] : 'État de l’alarme inconnu (Cerbère l’envoie)';
@@ -250,8 +251,8 @@ async function showCamera(id, fresh) {
     const { cameras } = await api('/api/cameras');
     const me = cameras.find((c) => c.id === id);
     state.live = Boolean(me && me.live);
-    state.snapshot = (me && me.snapshot) || null;
   }
+  state.snapshot = data.camera.snapshot;
   guardState = await api('/api/guard').catch(() => null);
   // merge the first page: new events on top, known ones updated (a clip that just arrived)
   const known = new Map(state.events.map((e) => [e.id, e]));
@@ -268,7 +269,7 @@ function renderCamera() {
   if (live) return;
   title.replaceChildren(el('a', { href: '#/', text: 'Caméras' }), el('span', { text: '›' }), el('span', { text: state.camera }));
   view.replaceChildren();
-  if (state.live) view.append(liveBox(state.camera, state.snapshot));
+  if (state.live) view.append(liveBox(state.camera));
   if (guardState) view.append(profileBox(state.camera));
   if (!state.events.length) {
     view.append(el('div', { class: 'empty', text: 'Aucun événement pour cette caméra.' }));
@@ -300,7 +301,7 @@ function stopLive() {
 
 // The player is always there, showing the latest picture; the camera is only
 // contacted (and woken up) when play is pressed. Pausing ends the stream.
-function liveBox(cameraId, snapshot) {
+function liveBox(cameraId) {
   const box = el('div', { class: 'live' });
   const status = el('span', { class: 'muted', text: 'Appuie sur lecture pour voir la caméra en direct.' });
   const stage = el('div', { class: 'player liveplayer' });
@@ -319,7 +320,7 @@ function liveBox(cameraId, snapshot) {
     controls.replaceChildren();
     const play = el('button', { type: 'button', class: 'bigplay', 'aria-label': 'Lire le direct', text: '▶' });
     play.addEventListener('click', () => startLive(cameraId, 'main', stage, status, idle, showControls));
-    stage.replaceChildren(snapshot ? el('img', { src: snapshot, alt: '' }) : el('div', { class: 'blank' }), play);
+    stage.replaceChildren(state.snapshot ? el('img', { src: state.snapshot, alt: '' }) : el('div', { class: 'blank' }), play);
     status.textContent = 'Appuie sur lecture pour voir la caméra en direct.';
   };
   idle();

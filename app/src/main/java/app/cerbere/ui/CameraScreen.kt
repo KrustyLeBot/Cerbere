@@ -133,7 +133,7 @@ fun CameraScreen(main: MainViewModel, vm: CameraViewModel = viewModel()) {
             }
         }
     }
-    vm.playing?.let { BridgePlayerDialog(it, vm.bridge, onDismiss = { vm.playing = null }) }
+    vm.playing?.let { BridgePlayerDialog(it, vm.bridge, onDismiss = { vm.closePlayer() }) }
 }
 
 private val CARD_MIN_WIDTH = 360.dp

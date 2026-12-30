@@ -46,7 +46,7 @@ import java.time.Instant
 
 /**
  * One card per camera with its alarm profile as a matrix: a row per switch (PIR, privacy mode if the camera
- * has one, notifications), a column per alarm level. Each
+ * has one, notifications, health check), a column per alarm level. Each
  * tap is saved on the bridge at once: the same profile as on the bridge's web page, and the bridge switches
  * the camera itself when the alarm changes.
  */
@@ -85,7 +85,7 @@ fun CameraProfiles(vm: MainViewModel) {
             error?.let { SettingsHint(it, color = MaterialTheme.colorScheme.error) }
             current.cameras.toSortedMap().forEach { (id, cam) ->
                 SettingsCard {
-                    CameraProfileCard(id, cam, onChange = { profile ->
+                    CameraProfileCard(id, cam, current.level, onChange = { profile ->
                         scope.launch {
                             try {
                                 val next = vm.bridge.setProfile(id, profile)
@@ -108,7 +108,7 @@ fun CameraProfiles(vm: MainViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CameraProfileCard(
-    id: String, cam: CameraGuard,
+    id: String, cam: CameraGuard, level: GuardLevel?,
     onChange: (Map<ProfileSwitch, Setting>) -> Unit,
     onTest: suspend (String) -> Unit,
 ) {
@@ -121,7 +121,9 @@ private fun CameraProfileCard(
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(id, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        cam.health?.let { h ->
+        if (level != null && !cam.setting(ProfileSwitch.HEALTH).isOn(level)) {
+            Text("Non contrôlée", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else cam.health?.let { h ->
             Text(
                 healthText(h.reachable, h.checkedAt ?: h.lastContact, h.lastContact),
                 style = MaterialTheme.typography.bodySmall,

@@ -76,7 +76,7 @@ behind its own login, so neolink is never exposed: only the bridge is.
 
 ## Web page
 
-`/` after a login form (a session cookie). The camera list, then one camera: a live player on top (the latest photo
+`/` after a login form (a session cookie). The camera list, then one camera: a live player on top (the latest picture
 with a play button; the camera is only contacted when play is pressed, and pausing ends the stream, see above) and
 its events newest first, grouped by day, one row each with its photo; a click plays the clip in
 place. French only.
@@ -99,6 +99,7 @@ Cloudflare checks them, the bridge never sees a difference.
 | `GET /api/cameras` | `{ cameras: [camera] }` |
 | `GET /api/cameras/<id>/events?limit=50&before=<ms>` | `{ camera, events: [event] }`, newest first |
 | `GET /media/<path>` | a photo (`image/jpeg`) or clip (`video/mp4`), with byte ranges (`Range`, 206) |
+| `GET /api/cameras/<id>/preview.jpg` | the last picture taken from the camera's feed (404: none yet) |
 | `GET /api/cameras/<id>/live.mp4?stream=main\|sub` | the live view as one progressive fragmented MP4 |
 | `WS /api/live?camera=<id>&stream=main\|sub` | the live view as neolink sends it (for MSE in a browser) |
 | `WS /api/cameras/<id>/talk` | two-way talk: microphone PCM to the camera speaker |
@@ -118,7 +119,9 @@ A **camera**:
 
 ```
 { "id": "Garden", "name": "Garden", "events": 42,
-  "latest": event | null, "snapshot": "/media/.../x.jpg" | null,
+  "latest": event | null,
+  "snapshot": "/media/.../x.jpg" | "/api/cameras/Garden/preview.jpg?t=<ms>" | null,   // its most recent picture, see below
+  "snapshotAt": <ms> | null,          // when that picture was taken
   "live": true,                       // a live view is configured (NEOLINK_URL)
   "online": true, "asleep": true,     // neolink's view, null when neolink is off or does not know the camera
   "battery": 87, "charging": false,   // percent; null when unknown
@@ -127,6 +130,12 @@ A **camera**:
   "features": { "pir": true, "privacy": false, "battery": true } | null,   // what it can do, null until a check saw it
   "profile": { "notify": ..., "pir": ..., "privacy": ... } | null }        // as the alarm app sent it
 ```
+
+`snapshot` is the newest of the last detection photo and the last picture of the camera's own feed. No camera is woken
+for a picture: the bridge takes one (neolink's `snapshot.jpg`) whenever the camera is up anyway, during a live view
+(every 10 s, and when it closes), at the health check (every 3 hours) and on a PIR or privacy switch, never while its
+profile has it in privacy mode. It is kept in `/data/previews` when `./data` is mounted, else in memory. The `t` in the
+address changes with each picture, so it can be cached.
 
 An **event** (one detection: a photo, then its clip):
 
@@ -233,7 +242,9 @@ minutes later; still nothing, and it is *unreachable*: one notification, then no
 (a check, or a photo it sends), which sends one more. A battery at or under `LOW_BATTERY` % (20) and not charging
 sends one notification, and the next one only after it went back above that plus 5.
 
-**Profiles.** Each camera has three switches, each `"always"`, `"never"` or one boolean per alarm level
+A camera whose profile has `health` off at the current level is left out: not woken, never reported unreachable.
+
+**Profiles.** Each camera has four switches, each `"always"`, `"never"` or one boolean per alarm level
 `{ "disarmed", "night", "armed" }`, or left out (not managed: the bridge never touches it):
 
 ```
@@ -241,19 +252,23 @@ POST /api/guard
 { "level": "disarmed" | "night" | "armed",
   "profiles": { "<camera>": { "notify": "always",
                               "pir": { "disarmed": false, "night": true, "armed": true },
-                              "privacy": "never" } } }
+                              "privacy": "never",
+                              "health": "always" } } }
 ```
 
 - `notify`: whether its detections send a notification (no profile: they do, unless the alarm is disarmed);
 - `pir`: its motion sensor;
-- `privacy`: its privacy mode (dark: no video, no detection), only on a camera that has one.
+- `privacy`: its privacy mode (dark: no video, no detection), only on a camera that has one;
+- `health`: whether the 3-hourly health check includes it (left out: it does). Meant for a camera often switched off:
+  a profile it could not receive is not retried every 10 minutes, but applied when neolink sees it online again.
+  A `profiles` or `set` without this key keeps the previous value (`null` clears it).
 
 All fields are optional; `profiles` replaces all the previous ones, `set` (same shape) only the cameras it names.
 The response, and `GET /api/guard`, is the state: `{ level, levelAt, profilesAt, lowBattery, healthEveryHours,
 lastNotification, cameras: { <id>: { health, features, profile, applied } } }`. `profilesAt` is null when no profile
 came since start-up: the app then sends its own copy back. Every change goes out as `{ "type": "guard", "guard":
 state }` on the event websocket. The web page shows the same profile as a matrix on each camera's page (rows: PIR,
-privacy mode if the camera has one, notifications; columns: the three alarm levels). On each change the bridge switches the cameras
+privacy mode if the camera has one, notifications, health check; columns: the three alarm levels). On each change the bridge switches the cameras
 that differ from what they should hold (waking them), leaving privacy mode before switching the PIR and entering it
 after. A camera that does not answer is tried again every 10 minutes, and as soon as it sends a photo. A switch made by
 hand (web page, the app's live view) stays until the next change. An old Homey PIR flow card no longer switches

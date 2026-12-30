@@ -7,7 +7,8 @@
 //   low (and one when it is back), never one per check;
 // - profiles: each camera says, per alarm level (disarmed / night / armed),
 //   whether its detections notify, whether its PIR is on, and whether it sits
-//   in privacy mode. The app sends the profiles and every change of alarm
+//   in privacy mode, and whether the health check includes it (a camera often
+//   left switched off must not alert). The app sends the profiles and every change of alarm
 //   level; the bridge then switches the cameras itself (they are on its LAN)
 //   and filters the detection notifications;
 // - notifications: what the app shows, as `notification` messages on the
@@ -25,7 +26,7 @@ const EventEmitter = require('events');
 const log = require('./log');
 
 const LEVELS = ['disarmed', 'night', 'armed'];
-const SETTINGS = ['notify', 'pir', 'privacy'];
+const SETTINGS = ['notify', 'pir', 'privacy', 'health'];
 const HOUR = 3600000;
 
 // A setting: "always", "never", or one boolean per level. Missing: not managed
@@ -64,7 +65,7 @@ class Guard extends EventEmitter {
     this.opts = { healthEveryMs, firstCheckMs, recheckMs, retryMs, lowBattery, batteryHysteresis, backlog };
     this.level = null; // unknown until the app says
     this.levelAt = null;
-    this.profiles = new Map(); // camera -> { notify, pir, privacy }
+    this.profiles = new Map(); // camera -> { notify, pir, privacy, health }
     this.profilesAt = null; // null: none received since start-up (the app then sends its copy back)
     this.health = new Map(); // camera -> { reachable, lastContact, checkedAt, error, battery, charging, features, alerts }
     this.applied = new Map(); // camera -> { pir, privacy, at, error } (what the camera holds after our last switch)
@@ -104,6 +105,7 @@ class Guard extends EventEmitter {
       mine.lastContact = h.lastContact || null;
       mine.alerts = { unreachable: Boolean(h.unreachable), battery: Boolean(h.battery) };
       if (h.unreachable) mine.reachable = false;
+      mine.features = h.features || null; // a camera left out of the checks would never tell them again
     }
     log.info('guard', `state read from ${this.stateFile}: level ${this.level || 'unknown'}, ${this.profiles.size} profile(s)`);
   }
@@ -112,7 +114,7 @@ class Guard extends EventEmitter {
     if (!this.stateFile) return;
     const health = {};
     for (const [camera, h] of this.health) {
-      health[camera] = { lastContact: h.lastContact, unreachable: h.alerts.unreachable, battery: h.alerts.battery };
+      health[camera] = { lastContact: h.lastContact, unreachable: h.alerts.unreachable, battery: h.alerts.battery, features: h.features };
     }
     const data = {
       version: 1, level: this.level, levelAt: this.levelAt, profilesAt: this.profilesAt, seq: this.seq,
@@ -233,6 +235,9 @@ class Guard extends EventEmitter {
           if (s === undefined) return `${camera}.${key}: "always", "never" or { disarmed, night, armed } booleans`;
           out[key] = s;
         }
+        // an app from before this switch does not send it back: keep it
+        const before = this.profiles.get(camera);
+        if (p && p.health === undefined && before && before.health !== undefined) out.health = before.health;
         profiles.set(camera, out);
       }
     }
@@ -247,6 +252,7 @@ class Guard extends EventEmitter {
       this.profiles = profiles;
       this.profilesAt = this.now();
     }
+    if (changed) this.forgetUnchecked();
     this.applyAll();
     if (changed) { this.save(); this.emit('changed'); }
     return null;
@@ -267,7 +273,10 @@ class Guard extends EventEmitter {
   applyAll() {
     if (!this.neolink) return;
     this.generation += 1;
-    for (const c of this.library.cameras()) this.enqueue(c.id, this.generation);
+    // cameras left out of the checks last: one that is switched off would hold
+    // up the others for as long as neolink waits for it
+    const ids = this.library.cameras().map((c) => c.id);
+    for (const id of [...ids.filter((c) => this.checked(c)), ...ids.filter((c) => !this.checked(c))]) this.enqueue(id, this.generation);
   }
 
   enqueue(camera, generation) {
@@ -298,6 +307,10 @@ class Guard extends EventEmitter {
       log.info('guard', `${camera}: ${this.level} profile applied (PIR ${fmt(have.pir)}, privacy ${fmt(have.privacy)})`);
     } catch (err) {
       this.applied.set(camera, { ...have, at: this.now(), error: err.message });
+      if (!this.checked(camera)) {
+        log.info('guard', `${camera}: ${this.level} profile not applied (${err.message}), waiting for it to be switched on`);
+        return;
+      }
       log.warn('guard', `${camera}: could not apply the ${this.level} profile: ${err.message}, retry in ${Math.round(this.opts.retryMs / 60000)} min`);
       this.later(() => this.enqueue(camera, this.generation), this.opts.retryMs);
     }
@@ -327,7 +340,31 @@ class Guard extends EventEmitter {
     if (this.neolink && this.needsWork(camera)) this.enqueue(camera, this.generation);
   }
 
+  // neolink's camera states, after each listing: a camera left out of the checks
+  // that comes back gets the profile it missed while it was off.
+  onStates(states) {
+    for (const [camera, state] of states) {
+      const last = this.applied.get(camera);
+      if (state.online && !this.checked(camera) && last && last.error && this.now() - last.at >= this.opts.retryMs) this.retryPending(camera);
+    }
+  }
+
   // --- health ------------------------------------------------------------------
+
+  // Whether the periodic check includes this camera now (unless its profile says no).
+  checked(camera) {
+    return resolve((this.profiles.get(camera) || {}).health, this.level) !== false;
+  }
+
+  // A camera just left out of the checks is no longer "unreachable": nobody looks.
+  forgetUnchecked() {
+    for (const [camera, h] of this.health) {
+      if (this.checked(camera)) continue;
+      h.alerts.unreachable = false;
+      h.error = null;
+      if (h.reachable === false) h.reachable = null;
+    }
+  }
 
   healthOf(camera) {
     if (!this.health.has(camera)) {
@@ -346,7 +383,7 @@ class Guard extends EventEmitter {
     if (!this.neolink) return Promise.resolve();
     if (this.checking) return this.checking;
     this.checking = (async () => {
-      for (const c of this.library.cameras()) await this.check(c.id, { confirm: true });
+      for (const c of this.library.cameras()) if (this.checked(c.id)) await this.check(c.id, { confirm: true });
     })().finally(() => { this.checking = null; });
     return this.checking;
   }
@@ -366,9 +403,10 @@ class Guard extends EventEmitter {
       }
       if (confirm) {
         log.warn('guard', `${camera}: no answer (${err.message}), trying again in ${Math.round(this.opts.recheckMs / 60000)} min`);
-        this.later(() => this.check(camera), this.opts.recheckMs);
+        this.later(() => { if (this.checked(camera)) this.check(camera); }, this.opts.recheckMs);
         return h;
       }
+      if (!this.checked(camera)) return h; // asked by hand, or left out while neolink was trying
       h.reachable = false;
       log.warn('guard', `${camera}: unreachable (${err.message})`);
       if (!h.alerts.unreachable) {
@@ -381,7 +419,9 @@ class Guard extends EventEmitter {
     h.checkedAt = this.now();
     h.lastContact = h.checkedAt;
     h.error = null;
+    const known = JSON.stringify(h.features);
     h.features = result.features || h.features;
+    if (JSON.stringify(h.features) !== known) this.save();
     h.battery = result.battery;
     h.charging = result.charging;
     if (h.reachable === false || h.alerts.unreachable) this.markReachable(camera, h);

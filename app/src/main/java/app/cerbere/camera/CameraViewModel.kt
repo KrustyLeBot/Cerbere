@@ -124,6 +124,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         playing = Playing.LivePlay(camera, bridge.live(camera.id, "main"))
     }
 
+    /** The bridge takes a last picture when a live view closes: reload shortly after, so the card shows it. */
+    fun closePlayer() {
+        val live = playing is Playing.LivePlay
+        playing = null
+        if (live) viewModelScope.launch {
+            delay(3_000)
+            refresh()
+        }
+    }
+
     companion object {
         const val PAGE = 30
     }
