@@ -36,6 +36,7 @@ class CerbereApp : Application() {
             Notifications.show(this, state)
         }
     }
+    val guest by lazy { GuestMode(this) }
     val updater by lazy { SuiteUpdater(this, "KrustyLeBot/Cerbere", "$packageName.fileprovider") }
 
     /** For work that outlives a screen: widget taps, notification actions, the reminder. */

@@ -22,6 +22,7 @@ const http = require('http');
 const { WebSocketServer, WebSocket } = require('ws');
 const log = require('./log');
 const { Sessions } = require('./sessions');
+const { Journal } = require('./journal');
 
 const MAX_BODY = 16 * 1024;
 const PAGE = fs.readFileSync(path.join(__dirname, 'web', 'index.html'));
@@ -35,6 +36,21 @@ const SECURITY = {
 };
 const HTML_HEADERS = { ...SECURITY, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
 const PING_MS = 30000;
+
+// All a guest may do (htpasswd.js): everything not listed here is refused, so a
+// new route is closed to guests until it is added. No clips or detection
+// photos, no PIR, auto-tracking, alarm profiles, notifications or logs.
+// `guard` takes only { action: 'go' } from a guest, see cameraCommand.
+const GUEST_ROUTES = [
+  ['GET', /^\/api\/me$/],
+  ['GET', /^\/api\/cameras$/],
+  ['GET', /^\/api\/cameras\/[^/]+\/(preview\.jpg|controls|live\.mp4)$/],
+  ['POST', /^\/api\/cameras\/[^/]+\/(ptz|light|guard)$/],
+];
+const GUEST_SOCKETS = [/^\/api\/live$/, /^\/api\/cameras\/[^/]+\/talk$/];
+// The app stops a live view after 5 minutes (a battery camera stays awake
+// meanwhile); this is the same limit held by the bridge, a little later.
+const GUEST_LIVE_MS = 5.5 * 60000;
 
 function send(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -77,9 +93,10 @@ function clientAddress(req) {
 
 const mediaUrl = (rel) => `/media/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
-function startApi({ port, htpasswd, library, version, neolink = null, guard = null, previews = null, liveWaitMs = 25000 }) {
+function startApi({ port, htpasswd, library, version, neolink = null, guard = null, previews = null, journal = new Journal(), liveWaitMs = 25000, guestLiveMs = GUEST_LIVE_MS }) {
   const sessions = new Sessions();
   const authenticate = (req) => htpasswd.checkHeader(req.headers.authorization) || sessions.user(req);
+  const who = (user) => ({ name: user, guest: htpasswd.isGuest(user) });
 
   const eventJson = (e) => ({
     id: e.id,
@@ -131,6 +148,17 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     health: health ? { reachable: health.reachable, lastContact: health.lastContact, checkedAt: health.checkedAt, error: health.error } : null,
     features: g ? g.features : null,
     profile: g ? g.profile : null,
+    };
+  };
+  // A guest's view of a camera: no event, no PIR, no profile, and a picture of
+  // the live feed only, never a detection photo.
+  const guestCameraJson = (c, state) => {
+    const { id, name, live, online, asleep, battery, charging } = cameraJson(c, state);
+    const shot = previews && previews.get(c.id);
+    return {
+      id, name, live, online, asleep, battery, charging,
+      snapshot: shot ? `/api/cameras/${encodeURIComponent(c.id)}/preview.jpg?t=${shot.time}` : null,
+      snapshotAt: shot ? shot.time : null,
     };
   };
   const notificationJson = (n) => {
@@ -202,6 +230,10 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
           log.warn('api', `failed login for "${username.slice(0, 64)}" from ${address}`);
           return loginPage(res, 'Identifiant ou mot de passe incorrect.');
         }
+        if (htpasswd.isGuest(username)) {
+          log.warn('api', `guest "${username}" refused on the web page from ${address}`);
+          return loginPage(res, 'Ce compte invité ne sert que dans l’application Cerbère.');
+        }
         sessions.succeeded(address);
         log.info('api', `${username} logged in from ${address}`);
         return redirect(res, '/', { 'Set-Cookie': sessions.cookie(sessions.create(username), req) });
@@ -212,6 +244,10 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       return redirect(res, '/login', { 'Set-Cookie': sessions.clearCookie(req) });
     }
     const user = authenticate(req);
+    const guest = Boolean(user) && htpasswd.isGuest(user);
+    if (guest && !GUEST_ROUTES.some(([method, route]) => method === req.method && route.test(url.pathname))) {
+      return send(res, 403, { error: 'non autorisé avec un compte invité' });
+    }
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
       if (!user) return redirect(res, '/login');
       res.writeHead(200, HTML_HEADERS);
@@ -230,13 +266,14 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     }
     if (req.method === 'POST' && (url.pathname === '/api/guard' || url.pathname === '/api/health/check'
       || /^\/api\/cameras\/[^/]+\/test$/.test(url.pathname))) return guardPost(req, res, url, user);
-    const control = /^\/api\/cameras\/([^/]+)\/(ptz|light|preset|patrol|guard|pir)$/.exec(url.pathname);
+    const control = /^\/api\/cameras\/([^/]+)\/(ptz|light|preset|patrol|guard|pir|track)$/.exec(url.pathname);
     if (req.method === 'POST' && control) return cameraCommand(req, res, decodeURIComponent(control[1]), control[2], user);
     if (req.method !== 'GET') return send(res, 404, { error: 'not found' });
 
+    if (url.pathname === '/api/me') return send(res, 200, { user, role: guest ? 'guest' : 'admin' });
     if (url.pathname === '/api/cameras') {
       return cameraStates().then((states) => send(res, 200, {
-        cameras: library.cameras().map((c) => cameraJson(c, states.get(c.id))),
+        cameras: library.cameras().map((c) => (guest ? guestCameraJson : cameraJson)(c, states.get(c.id))),
       }));
     }
     const preview = /^\/api\/cameras\/([^/]+)\/preview\.jpg$/.exec(url.pathname);
@@ -251,9 +288,11 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     const pir = /^\/api\/cameras\/([^/]+)\/pir$/.exec(url.pathname);
     if (pir) return readPir(res, decodeURIComponent(pir[1]));
     const controls = /^\/api\/cameras\/([^/]+)\/controls$/.exec(url.pathname);
-    if (controls) return cameraControls(res, decodeURIComponent(controls[1]));
+    if (controls) return cameraControls(res, decodeURIComponent(controls[1]), guest);
+    const track = /^\/api\/cameras\/([^/]+)\/track$/.exec(url.pathname);
+    if (track) return readTrack(res, decodeURIComponent(track[1]));
     const liveMp4 = /^\/api\/cameras\/([^/]+)\/live\.mp4$/.exec(url.pathname);
-    if (liveMp4) return liveHttp(req, res, decodeURIComponent(liveMp4[1]), url.searchParams.get('stream'));
+    if (liveMp4) return liveHttp(req, res, decodeURIComponent(liveMp4[1]), url.searchParams.get('stream'), user);
     const events = /^\/api\/cameras\/([^/]+)\/events$/.exec(url.pathname);
     if (events) {
       const id = decodeURIComponent(events[1]);
@@ -274,6 +313,10 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       if (!guard) return send(res, 404, { error: 'not found' });
       const after = Number(url.searchParams.get('after')) || 0;
       return send(res, 200, { last: guard.seq, notifications: guard.since(after).map(notificationJson) });
+    }
+    if (url.pathname === '/api/journal') {
+      const limit = Math.min(Number(url.searchParams.get('limit')) || 200, 1000);
+      return send(res, 200, { entries: journal.list({ limit, before: Number(url.searchParams.get('before')) || Infinity }) });
     }
     if (url.pathname === '/api/log') {
       return send(res, 200, { entries: log.list(Number(url.searchParams.get('limit')) || 200) });
@@ -310,10 +353,14 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       let upstream = null;
       let closed = false;
       let unwatch = null;
+      let ended = null; // closes the journal's entry
+      const limit = who(user).guest ? setTimeout(() => end(1000, 'durée maximale atteinte'), guestLiveMs) : null;
       const end = (code, reason) => {
         if (closed) return;
         closed = true;
+        clearTimeout(limit);
         liveSockets.delete(client);
+        if (ended) ended();
         if (unwatch) unwatch();
         if (upstream) upstream.terminate();
         // 4xxx codes are ours to define: the page shows the reason
@@ -326,6 +373,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       });
       client.on('error', () => end());
       const relay = (data, isBinary) => {
+        if (isBinary && !ended && !closed) ended = journal.begin(camera, who(user), 'live');
         if (isBinary && !unwatch && !closed && previews) unwatch = previews.watch(camera);
         if (client.readyState === 1) client.send(data, { binary: isBinary });
       };
@@ -353,13 +401,21 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
   };
 
   // --- camera controls (pan/tilt, presets, patrols, guard, light), via neolink ---
-  const cameraControls = (res, camera) => {
+  const cameraControls = (res, camera, guest) => {
     if (!neolink) return send(res, 404, { error: 'camera controls need neolink (NEOLINK_URL)' });
     if (!library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
     return neolink.controls(camera).then((c) => {
       const { lightKind, ...shown } = c;
-      send(res, 200, shown);
+      // a guest only goes back to the default position
+      send(res, 200, guest ? { ...shown, presets: [], patrols: [] } : shown);
     }, (err) => send(res, 502, { error: err.message }));
+  };
+
+  // GET /api/cameras/<id>/track: auto-tracking, { supported, on }
+  const readTrack = (res, camera) => {
+    if (!neolink) return send(res, 404, { error: 'camera controls need neolink (NEOLINK_URL)' });
+    if (!library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
+    return neolink.track(camera).then((t) => send(res, 200, t), (err) => send(res, 502, { error: err.message }));
   };
 
   // Checks a command body; returns the body for neolink, or an error message.
@@ -372,6 +428,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
         if (b.speed !== undefined && !int(b.speed, 1, 64)) return 'speed: 1-64';
         return { command: b.command, ...(b.speed !== undefined ? { speed: b.speed } : {}) };
       case 'light':
+      case 'track':
         return typeof b.on === 'boolean' ? { on: b.on } : 'on: true|false';
       case 'pir':
         return typeof b.enabled === 'boolean' ? { enabled: b.enabled } : 'enabled: true|false';
@@ -446,6 +503,17 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     return send(res, 200, notificationJson(n));
   };
 
+  // A command that went through, in the journal.
+  const note = (camera, kind, b, user) => {
+    const by = who(user);
+    if (kind === 'ptz') { if (b.command !== 'stop') journal.moved(camera, by); return; }
+    if (kind === 'light' || kind === 'track') { journal.add(camera, by, kind, { value: b.on }); return; }
+    if (kind === 'preset') { journal.add(camera, by, b.save ? 'preset_save' : 'preset', b.save ? { value: b.name } : {}); return; }
+    if (kind === 'patrol') { journal.add(camera, by, 'patrol', { value: b.run }); return; }
+    if (b.action) journal.add(camera, by, b.action === 'set' ? 'home_set' : 'home');
+    else journal.add(camera, by, 'home_return', { ...(b.enabled !== undefined ? { value: b.enabled } : {}), ...(b.timeout ? { timeout: b.timeout } : {}) });
+  };
+
   const cameraCommand = async (req, res, camera, kind, user) => {
     if (refuseForeign(req, res)) return undefined;
     if (!neolink) return send(res, 404, { error: 'camera controls need neolink (NEOLINK_URL)' });
@@ -454,6 +522,9 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     if (!body) return undefined;
     const checked = commandBody(kind, body);
     if (typeof checked === 'string') return send(res, 400, { error: checked });
+    if (kind === 'guard' && htpasswd.isGuest(user) && (checked.action !== 'go' || Object.keys(checked).length > 1)) {
+      return send(res, 403, { error: 'non autorisé avec un compte invité' });
+    }
     if (kind === 'pir' && guard && !req.headers['user-agent']) {
       // The Homey app (Node, no User-Agent) still has its PIR flow cards, but the
       // PIR now follows the alarm app's profiles: its request is answered as done
@@ -465,6 +536,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       try {
         const read = pirRead(camera, await neolink.setPir(camera, checked.enabled));
         log.info('control', `${camera}: PIR ${checked.enabled ? 'on' : 'off'} by ${user} -> camera reads ${read.enabled ? 'on' : 'off'}`);
+        journal.add(camera, who(user), 'pir', { value: read.enabled });
         return send(res, 200, read);
       } catch (err) {
         log.warn('control', `${camera}: PIR ${checked.enabled ? 'on' : 'off'} by ${user} failed: ${err.message}`);
@@ -474,7 +546,10 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     try {
       const out = await neolink.command(camera, kind, checked);
       if (kind !== 'ptz') log.info('control', `${camera}: ${kind} ${JSON.stringify(checked)} by ${user} -> ${out.status}`);
-      if (out.status >= 200 && out.status < 300) return send(res, 200, { ok: true });
+      if (out.status >= 200 && out.status < 300) {
+        note(camera, kind, checked, user);
+        return send(res, 200, { ok: true });
+      }
       return send(res, out.status === 401 ? 502 : out.status, { error: (out.data && out.data.error) || `neolink HTTP ${out.status}` });
     } catch (err) {
       return send(res, 502, { error: err.message });
@@ -497,9 +572,13 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       let upstream = null;
       let closed = false;
       const waiting = []; // what the client sent before neolink answered
+      let ended = null;
+      const limit = who(user).guest ? setTimeout(() => end(1000, 'durée maximale atteinte'), guestLiveMs) : null;
       const end = (code, reason) => {
         if (closed) return;
         closed = true;
+        clearTimeout(limit);
+        if (ended) ended();
         liveSockets.delete(client);
         if (upstream) { try { upstream.close(1000); } catch (err) { upstream.terminate(); } }
         if (client.readyState === 1) client.close(code || 1000, (reason || '').slice(0, 120));
@@ -515,6 +594,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       neolink.openTalk(camera).then((ws) => {
         if (closed) { ws.terminate(); return; }
         upstream = ws;
+        ended = journal.begin(camera, who(user), 'talk');
         for (const [data, isBinary] of waiting.splice(0)) ws.send(data, { binary: isBinary });
         ws.on('close', (code, reason) => end(4000, reason.toString() || 'talk ended'));
         ws.on('error', (err) => end(4001, err.message));
@@ -525,19 +605,23 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     });
   };
 
-  const liveHttp = (req, res, camera, quality) => {
+  const liveHttp = (req, res, camera, quality, user) => {
     if (!neolink) return send(res, 404, { error: 'live view not configured (NEOLINK_URL)' });
     if (!library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
     const stream = streamName(quality);
-    log.info('live', `${camera}/${stream} opened (http)`);
+    log.info('live', `${camera}/${stream} opened by ${user} (http)`);
     let upstream = null;
     let started = false;
     let done = false;
     let unwatch = null;
+    let ended = null;
+    let limit = null;
     const finish = (status, message) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      clearTimeout(limit);
+      if (ended) ended();
       if (unwatch) unwatch();
       if (upstream) upstream.terminate();
       if (!started) send(res, status || 503, { error: message || 'la caméra ne répond pas' });
@@ -559,6 +643,8 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
       if (!started) {
         started = true;
         clearTimeout(timer);
+        ended = journal.begin(camera, who(user), 'live');
+        if (who(user).guest) limit = setTimeout(() => finish(), guestLiveMs);
         if (previews) unwatch = previews.watch(camera);
         // one small fragment per frame: nothing may hold them back (no proxy
         // buffering, no compression, no Nagle delay on the socket)
@@ -592,6 +678,11 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     const url = new URL(req.url, 'http://bridge');
     const talk = /^\/api\/cameras\/([^/]+)\/talk$/.exec(url.pathname);
     const user = url.pathname === '/api/events' || url.pathname === '/api/live' || talk ? authenticate(req) : null;
+    if (user && htpasswd.isGuest(user) && !GUEST_SOCKETS.some((route) => route.test(url.pathname))) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     if (user && url.pathname === '/api/live') {
       liveProxy(req, socket, head, url, user);
       return;
@@ -638,7 +729,12 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     }
   };
   library.on('event', onEvent);
-  const onNotification = (n) => broadcast({ type: 'notification', notification: notificationJson(n) });
+  const onNotification = (n) => {
+    broadcast({ type: 'notification', notification: notificationJson(n) });
+    if (!n.test && ['unreachable', 'reachable', 'battery'].includes(n.kind)) {
+      journal.add(n.camera, null, n.kind, n.kind === 'battery' ? { value: n.battery } : {});
+    }
+  };
   const onGuardPir = (camera, value) => pirRead(camera, value);
   // level or profiles changed (from the app or the web page): every screen shows the new matrix
   const onGuardChanged = () => broadcast({ type: 'guard', guard: guard.state() });

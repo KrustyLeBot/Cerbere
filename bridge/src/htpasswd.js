@@ -4,6 +4,8 @@
 // in .env, the single place it is set: the bridge also uses it as neolink's
 // admin account, which needs the password itself), plus, optionally, more
 // users in an Apache-style htpasswd file (auth/htpasswd, mounted read-only).
+// All of those are admins. One more login, the guest (BRIDGE_GUEST_USERNAME /
+// BRIDGE_GUEST_PASSWORD), has reduced rights: see GUEST_ROUTES in api.js.
 //
 // Supported hashes: bcrypt ($2y$ / $2a$ / $2b$, what `htpasswd -B` writes) and
 // {SHA}. MD5-crypt ($apr1$, plain `htpasswd` without -B) is refused with a
@@ -21,9 +23,14 @@ const log = require('./log');
 const CACHE_MS = 10 * 60 * 1000;
 
 class Htpasswd {
-  constructor(file, main = null) {
+  constructor(file, main = null, guest = null) {
     this.file = file;
     this.main = main && main.user && main.password ? main : null;
+    this.guest = guest && guest.user && guest.password ? guest : null;
+    if (this.guest && this.main && this.guest.user === this.main.user) {
+      log.error('auth', 'BRIDGE_GUEST_USERNAME is the same as BRIDGE_USERNAME: the guest login is ignored, give it another name');
+      this.guest = null;
+    }
     this.mtimeMs = -1;
     this.users = new Map();
     this.cache = new Map();
@@ -60,12 +67,14 @@ class Htpasswd {
     return Boolean(this.main) || this.users.size > 0;
   }
 
+  isGuest(user) {
+    return Boolean(this.guest) && user === this.guest.user;
+  }
+
   verify(user, password) {
-    if (this.main && user === this.main.user && typeof password === 'string') {
-      const a = crypto.createHash('sha256').update(password).digest();
-      const b = crypto.createHash('sha256').update(this.main.password).digest();
-      if (crypto.timingSafeEqual(a, b)) return true;
-    }
+    // The guest's name is only ever the guest: a user of the file with the same name cannot log in as an admin.
+    if (this.isGuest(user)) return samePassword(password, this.guest.password);
+    if (this.main && user === this.main.user && samePassword(password, this.main.password)) return true;
     this.reload();
     const hash = this.users.get(user);
     if (!hash || typeof password !== 'string') return false;
@@ -101,6 +110,13 @@ class Htpasswd {
     const user = decoded.slice(0, idx);
     return this.verify(user, decoded.slice(idx + 1)) ? user : null;
   }
+}
+
+function samePassword(given, expected) {
+  if (typeof given !== 'string') return false;
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
 module.exports = { Htpasswd };

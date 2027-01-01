@@ -44,6 +44,8 @@ internet cut. Both Reolink and this bridge stay local.
    ```
    docker run --rm -i httpd:2.4-alpine htpasswd -inB -C 10 <user> >> auth/htpasswd   # type the password, Enter
    ```
+   A **guest** login, for the app's guest mode, is optional: `BRIDGE_GUEST_USERNAME` / `BRIDGE_GUEST_PASSWORD` in `.env`
+   (see [Guest login](#guest-login)). All the other logins are admins.
 3. `docker-compose up -d`. The page is on `http://<nas>:8686`.
 
 ### Each camera (Reolink Client or app, Surveillance, FTP)
@@ -85,6 +87,19 @@ For access from outside, put it behind the Cloudflare tunnel (`http://reolink-br
 with Cloudflare Access in front: the login stays the second lock. Websockets and streamed responses pass through the
 tunnel as they are.
 
+## Guest login
+
+`BRIDGE_GUEST_USERNAME` / `BRIDGE_GUEST_PASSWORD` add one login with reduced rights, enforced here whatever the client:
+
+- allowed: `GET /api/me`, `GET /api/cameras` (without events, PIR, health or profile; `snapshot` is the live feed's
+  picture, never a detection photo), `preview.jpg`, `controls` (no presets or patrols), `live.mp4`, `WS /api/live`,
+  `WS .../talk`, `POST .../ptz`, `POST .../light`, and `POST .../guard` with exactly `{ "action": "go" }`;
+- everything else answers `403`, the web page included. A new route is closed to the guest until it is listed in
+  `GUEST_ROUTES` (`src/api.js`);
+- a live view or a talk is cut after 5 min 30 s (the app stops it at 5 min and offers to resume).
+
+Changing it takes a container restart (`docker-compose up -d`).
+
 ## API
 
 For Cerbère and scripts. Every route except `/health` and the login needs a login: **HTTP Basic** with
@@ -112,6 +127,10 @@ Cloudflare checks them, the bridge never sees a difference.
 | `GET /api/notifications?after=<seq>` | `{ last, notifications: [notification] }`: those sent after `seq` (the last 100 are kept) |
 | `POST /api/cameras/<id>/test` | `{ "kind": "motion"\|"battery"\|"unreachable" }`: sends that notification as a test (`test: true`; motion carries the camera's latest event) |
 | `POST /api/health/check` | `{}` or `{ "camera": "<id>" }`: runs the health check now (answers `202` at once) |
+| `GET /api/me` | `{ user, role: "admin"\|"guest" }` |
+| `GET /api/cameras/<id>/track` | auto-tracking: `{ supported, on }` |
+| `POST /api/cameras/<id>/track` | `{ "on": true\|false }` |
+| `GET /api/journal?limit=200&before=<id>` | what happened on the cameras, newest first (see below) |
 | `GET /api/log?limit=200` | the bridge's own log |
 | `WS /api/events` | `hello`, then `event` messages |
 
@@ -189,7 +208,7 @@ GET /api/cameras/<id>/controls
   "talk": true, "doorbell": false,
   "presets": [ { "id": 0, "name": "Centre" } ],   // saved positions
   "patrols": [ { "id": 0, "name": "Ronde" } ],    // patrols saved in the Reolink app
-  "guard": { "enabled": true, "timeout": 60 } | null }   // default position, returned to after <timeout> s
+  "guard": { "enabled": true, "timeout": 60, "valid": true } | null }   // default position, returned to after <timeout> s
 ```
 
 `online: false`: the camera is asleep, ask again during a live view. Commands are `POST` with a JSON body
@@ -204,6 +223,13 @@ GET /api/cameras/<id>/controls
 | `patrol` | `{ "id": 0-63, "run": true\|false }` |
 | `guard` | `{ "action": "set" }` makes the current position the default one, `{ "action": "go" }` goes back to it; also `"enabled": true\|false`, `"timeout": 10-300` (seconds before returning) |
 
+`set` always takes the camera's current position: to change only the automatic return, send `enabled` / `timeout`
+without `action`. `valid: false`: no default position was ever set.
+
+**Auto-tracking** goes through the camera's HTTP API in neolink (`httpfeatures`, `autotrack`), which battery cameras do
+not have: `GET .../track` then answers `supported: false`, and it is switched in the Reolink app. Not yet tried on a
+pan/tilt battery camera.
+
 Patrols themselves (which positions, how long) are set in the Reolink app: the camera stores them.
 
 The light goes through neolink's own rule, the one its Home Assistant bridge and emergency mode use: a white LED with
@@ -215,6 +241,12 @@ camera, which runs no HTTP server. Fixing it takes a neolink change, not a bridg
 
 Errors are `{ "error": "<message>" }` with `401` (no or wrong login), `404` (unknown), `502`/`503` (live view
 unavailable).
+
+**Journal** (`/api/journal`, admin only): `{ entries: [{ id, time, camera, user, guest, action, value?, seconds?, open? }] }`.
+`action`: `live`, `talk` (`seconds`, or `open: true` while it lasts), `move`, `home`, `home_set`, `home_return` (`value`,
+`timeout`), `light`, `pir`, `track` (`value`), `preset`, `preset_save`, `patrol`, and from the bridge itself (`user` null)
+`unreachable`, `reachable`, `battery`. Arrow presses less than a minute apart are one `move`. The last 1000 entries are
+kept in `/data/journal.json` (memory only without `/data`).
 
 **Event websocket** (`/api/events`, used by Cerbère):
 
@@ -302,6 +334,7 @@ low battery (cameras with a battery) and lost connection. They only send the not
 | `HTTP_PORT` | `8686` | |
 | `NEOLINK_URL` | none | e.g. `http://192.168.1.10:8655`; no live view without it |
 | `BRIDGE_USERNAME` / `BRIDGE_PASSWORD` | none | the login of the page and API, and neolink's admin account |
+| `BRIDGE_GUEST_USERNAME` / `BRIDGE_GUEST_PASSWORD` | none | the guest login, with reduced rights |
 | `STATE_FILE` | `/data/guard.json` | where the alarm profiles are kept; its folder must be mounted, else memory only |
 | `LOW_BATTERY` | `20` | percent: at or under it, a "low battery" notification |
 | `LOG_LEVEL` | `info` | `debug` for more |

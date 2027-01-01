@@ -25,6 +25,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -172,6 +173,9 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
             SectionTitle("Caméras (bridge)")
             SettingsCard { BridgeSettings(vm) }
 
+            SectionTitle("Mode invité")
+            GuestModeCard(vm)
+
             UpdateSettings(vm.updates)
             AboutSettings(
                 "Cerbère",
@@ -185,6 +189,45 @@ fun SettingsScreen(vm: MainViewModel, state: AlarmState) {
             "Se déconnecter ?", "Le widget et le rappel du mode nuit s'arrêtent jusqu'à la prochaine connexion.", "Se déconnecter",
             onConfirm = { vm.logout() }, onDismiss = { confirmLogout = false }, destructive = true,
         )
+    }
+}
+
+/** The switch itself, in the settings and on the login screen (a guest has no Somfy account to get past it). */
+@Composable
+fun GuestModeCard(vm: MainViewModel) {
+    var confirm by remember { mutableStateOf(false) }
+    val loggedIn = vm.alarm.collectAsState().value.loggedIn
+    SettingsCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Mode invité", fontWeight = FontWeight.SemiBold)
+                SettingsHint("Seulement le direct des caméras : pas d'alarme, pas de clips, aucune notification.")
+            }
+            Switch(vm.guest.on, { if (it && loggedIn) confirm = true else vm.setGuest(it) })
+        }
+    }
+    if (confirm) {
+        ConfirmDialog(
+            "Passer en mode invité ?",
+            "Cerbère se déconnecte de Somfy. L'alarme, le widget, les tuiles Android Auto et toutes les notifications disparaissent de ce téléphone.",
+            "Activer", onConfirm = { vm.setGuest(true) }, onDismiss = { confirm = false }, destructive = true,
+        )
+    }
+}
+
+/** The settings of guest mode: the switch, the bridge, the updates. */
+@Composable
+fun GuestSettingsScreen(vm: MainViewModel) {
+    Scaffold(topBar = { SuiteTopBar("Paramètres", onBack = { vm.showSettings = false }) }) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).wrapContentWidth().widthIn(max = 640.dp).padding(horizontal = 16.dp)) {
+            SectionTitle("Mode invité")
+            GuestModeCard(vm)
+            SectionTitle("Caméras (bridge)")
+            SettingsCard { BridgeSettings(vm) }
+            UpdateSettings(vm.updates)
+            AboutSettings("Cerbère", "Le direct des caméras de la maison.")
+            Spacer(Modifier.height(32.dp))
+        }
     }
 }
 
@@ -251,7 +294,7 @@ private fun BridgeSettings(vm: MainViewModel) {
             result = null
             scope.launch {
                 result = try {
-                    (true to vm.bridge.test()).also { app.cerbere.service.GuardService.kickBridge() }
+                    (true to vm.bridge.test(vm.guest.on)).also { app.cerbere.service.GuardService.kickBridge() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

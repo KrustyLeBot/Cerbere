@@ -5,6 +5,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -29,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,9 +55,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * Light, pan/tilt and saved positions of the camera being watched live. Read from the bridge once the picture is there
+ * Light, pan/tilt and default position of the camera being watched live. Read from the bridge once the picture is there
  * (the camera is awake then); a camera still reported asleep is asked again a few times. Each control only appears
- * when the camera has it: the Floodlight gets the light, a motorized camera the arrows and positions.
+ * when the camera has it: the Floodlight gets the light, a motorized camera the arrows and its default position.
  */
 class LiveControls(private val api: BridgeApi, private val cameraId: String, private val scope: CoroutineScope) {
     var controls by mutableStateOf<Controls?>(null)
@@ -126,44 +128,73 @@ class LiveControls(private val api: BridgeApi, private val cameraId: String, pri
 
     fun move(command: String) = send("ptz", JSONObject().put("command", command).put("speed", 32))
 
-    fun goPreset(p: Preset) = send("preset", JSONObject().put("id", p.id)) { message = "Vers « ${p.name} »" }
-
-    /** Saves the current position: same slot if the name already exists, otherwise the first free one (0-63). */
-    fun savePreset(name: String) {
-        val c = controls ?: return
-        val clean = name.trim().take(31)
-        if (clean.isEmpty()) return
-        val existing = c.presets.firstOrNull { it.name.equals(clean, ignoreCase = true) }
-        val id = existing?.id ?: (0..63).firstOrNull { slot -> c.presets.none { it.id == slot } } ?: run { message = "Plus de place pour une position"; return }
-        send("preset", JSONObject().put("id", id).put("name", clean).put("save", true)) {
-            controls = c.copy(presets = (c.presets.filter { it.id != id } + Preset(id, clean)).sortedBy { it.id })
-            message = "Position « $clean » enregistrée"
+    /** The position the camera has now becomes its default one. The first time, it also starts going back to it by itself. */
+    fun homeHere() {
+        val first = controls?.guard?.valid != true
+        send("guard", JSONObject().put("action", "set").apply { if (first) put("enabled", true) }) {
+            controls = controls?.let { c -> c.copy(guard = (c.guard ?: Guard(true, 60, true)).let { it.copy(enabled = it.enabled || first, valid = true) }) }
+            message = "Position par défaut enregistrée"
         }
     }
 
-    fun patrol(p: Patrol, run: Boolean) = send("patrol", JSONObject().put("id", p.id).put("run", run)) {
-        message = if (run) "Routine « ${p.name} » lancée" else "Routine arrêtée"
-    }
+    fun goHome() = send("guard", JSONObject().put("action", "go")) { message = "Retour à la position par défaut" }
 
-    fun guardHere() = send("guard", JSONObject().put("action", "set").put("enabled", true)) {
-        controls = controls?.let { it.copy(guard = (it.guard ?: Guard(true, 60)).copy(enabled = true)) }
-        message = "Position par défaut enregistrée"
-    }
-
-    fun guardGo() = send("guard", JSONObject().put("action", "go")) { message = "Retour à la position par défaut" }
-
-    fun guardSettings(enabled: Boolean, timeout: Int) =
-        send("guard", JSONObject().put("action", "set").put("enabled", enabled).put("timeout", timeout.coerceIn(10, 300))) {
-            controls = controls?.let { it.copy(guard = Guard(enabled, timeout)) }
+    /** Only the two settings: with an "action" the camera would also take its current position as the default one. */
+    fun homeReturn(enabled: Boolean, timeout: Int) {
+        val seconds = timeout.coerceIn(10, 300)
+        send("guard", JSONObject().put("enabled", enabled).put("timeout", seconds)) {
+            controls = controls?.let { it.copy(guard = it.guard?.copy(enabled = enabled, timeout = seconds)) }
         }
+    }
+
+    /** Auto-tracking, null until read or when the camera does not offer it. */
+    var track by mutableStateOf<Boolean?>(null)
+        private set
+    var trackBusy by mutableStateOf(false)
+        private set
+
+    /** Silent when it fails: the row just does not show (a bridge from before this switch answers 404). */
+    suspend fun loadTrack() {
+        track = try {
+            api.track(cameraId).takeIf { it.supported }?.on
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun toggleTrack() {
+        val next = !(track ?: return)
+        if (trackBusy) return
+        trackBusy = true
+        scope.launch {
+            try {
+                api.command(cameraId, "track", JSONObject().put("on", next))
+                track = next
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "Suivi automatique : ${e.message}"
+            } finally {
+                trackBusy = false
+            }
+        }
+    }
 }
 
+/** [guest]: the motion sensor and auto-tracking are not even read, the bridge refuses them. */
 @Composable
-fun rememberLiveControls(api: BridgeApi, cameraId: String, ready: Boolean): LiveControls {
+fun rememberLiveControls(api: BridgeApi, cameraId: String, ready: Boolean, guest: Boolean): LiveControls {
     val scope = rememberCoroutineScope()
     val state = remember(cameraId) { LiveControls(api, cameraId, scope) }
-    LaunchedEffect(state, ready) { if (ready && state.controls == null) state.load() }
-    LaunchedEffect(state) { state.loadPir() }
+    LaunchedEffect(state, ready) {
+        if (ready && state.controls == null) {
+            state.load()
+            if (!guest && state.controls?.ptz == true) state.loadTrack()
+        }
+    }
+    LaunchedEffect(state) { if (!guest) state.loadPir() }
     return state
 }
 
@@ -209,81 +240,76 @@ fun LightButton(state: LiveControls) {
     ) { Icon(if (on) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff, if (on) "Éteindre la lumière" else "Allumer la lumière") }
 }
 
-/** Saved positions, default position and routines, for a camera that moves. */
+/** Back to the default position, for a camera that moves and has one. */
 @Composable
-fun PositionsButton(state: LiveControls) {
+fun HomeButton(state: LiveControls) {
+    val c = state.controls ?: return
+    if (!c.ptz || c.guard?.valid != true) return
+    FilledTonalIconButton(onClick = { state.goHome() }) { Icon(Icons.Default.Home, "Retour à la position par défaut") }
+}
+
+/** Sets the default position and the automatic return. Admin only. */
+@Composable
+fun HomeSettingsButton(state: LiveControls) {
     val c = state.controls ?: return
     if (!c.ptz) return
     var open by remember { mutableStateOf(false) }
-    FilledTonalIconButton(onClick = { open = true }) { Icon(Icons.Default.PinDrop, "Positions") }
-    if (open) PositionsDialog(state, c) { open = false }
+    FilledTonalIconButton(onClick = { open = true }) { Icon(Icons.Default.PinDrop, "Position par défaut") }
+    if (open) HomeDialog(state, c) { open = false }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PositionsDialog(state: LiveControls, c: Controls, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf("") }
+private fun HomeDialog(state: LiveControls, c: Controls, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Fermer") } },
-        title = { Text("Positions") },
+        title = { Text("Position par défaut") },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (c.presets.isEmpty()) Text("Aucune position enregistrée.", style = MaterialTheme.typography.bodySmall)
-                c.presets.forEach { p ->
-                    OutlinedButton(onClick = { state.goPreset(p) }, modifier = Modifier.fillMaxWidth()) { Text("Aller à « ${p.name} »") }
-                }
-                HorizontalDivider()
-                Text("Enregistrer la position actuelle", fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Gauche", "Centre", "Droite").forEach { quick ->
-                        OutlinedButton(onClick = { state.savePreset(quick) }) { Text(quick) }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(name, { name = it.take(31) }, label = { Text("Autre nom") }, singleLine = true, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { state.savePreset(name); name = "" }, enabled = name.isNotBlank()) { Text("OK") }
-                }
-                c.guard?.let { g ->
+                Text("Déplace la caméra avec les flèches, puis enregistre l'endroit où elle regarde.", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { state.homeHere() }, modifier = Modifier.fillMaxWidth()) { Text("Définir la position actuelle") }
+                c.guard?.takeIf { it.valid }?.let { g ->
+                    OutlinedButton(onClick = { state.goHome() }, modifier = Modifier.fillMaxWidth()) { Text("Y retourner") }
                     HorizontalDivider()
-                    Text("Position par défaut", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "La caméra y revient toute seule après ${g.timeout} s sans mouvement.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Retour automatique", Modifier.weight(1f))
-                        Switch(g.enabled, { state.guardSettings(it, g.timeout) })
+                        Column(Modifier.weight(1f)) {
+                            Text("Retour automatique", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (g.enabled) "La caméra y revient toute seule après ${g.timeout} s." else "La caméra reste où on l'a laissée.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(g.enabled, { state.homeReturn(it, g.timeout) })
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(30, 60, 120, 300).forEach { t ->
-                            val selected = g.timeout == t
-                            OutlinedButton(onClick = { state.guardSettings(g.enabled, t) }, enabled = !selected) { Text(if (t < 60) "$t s" else "${t / 60} min") }
+                    if (g.enabled) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(10, 30, 60, 120, 300).forEach { t ->
+                            OutlinedButton(onClick = { state.homeReturn(true, t) }, enabled = g.timeout != t) { Text(if (t < 60) "$t s" else "${t / 60} min") }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = { state.guardHere() }) { Text("Définir ici") }
-                        OutlinedButton(onClick = { state.guardGo() }) { Text("Y retourner") }
-                    }
                 }
-                HorizontalDivider()
-                Text("Routines", fontWeight = FontWeight.SemiBold)
-                if (c.patrols.isEmpty()) {
-                    Text(
-                        "Aucune routine sur la caméra. Une routine (ronde entre positions) se crée dans l'app Reolink ; ici on peut la lancer et l'arrêter.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                c.patrols.forEach { p ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(p.name.ifBlank { "Routine ${p.id}" }, Modifier.weight(1f))
-                        TextButton(onClick = { state.patrol(p, true) }) { Text("Lancer") }
-                        TextButton(onClick = { state.patrol(p, false) }) { Text("Arrêter") }
-                    }
-                }
-                state.message?.let { Spacer(Modifier.padding(2.dp)); Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             }
         },
     )
+}
+
+/** "Suivi automatique : activé [Désactiver]", only on a camera that lets it be switched. Admin only. */
+@Composable
+fun TrackRow(state: LiveControls) {
+    val on = state.track ?: return
+    Row(
+        Modifier.padding(top = 6.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Suivi automatique : " + if (on) "activé" else "désactivé", color = Color.White, style = MaterialTheme.typography.labelMedium)
+        TextButton(onClick = { state.toggleTrack() }, enabled = !state.trackBusy) {
+            Text(
+                if (state.trackBusy) "…" else if (on) "Désactiver" else "Activer",
+                color = if (on) Color(0xFFFF8A80) else Color(0xFF7CF5B3),
+            )
+        }
+    }
 }
 
 /** "Détection de mouvement : activée [Désactiver]", read on the camera when the live view opens. */

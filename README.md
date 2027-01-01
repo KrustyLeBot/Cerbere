@@ -30,8 +30,20 @@ live view is the bridge's fragmented MP4 stream, always `stream=main` (full qual
 both through Media3/ExoPlayer with small buffers. Pinch to zoom, camera button saves the frame to Pictures/Cerbere, mic button talks through the camera's speaker
 (WebSocket `/api/cameras/{id}/talk`, PCM 16-bit mono 16 kHz, `camera/Talk.kt`). Once the picture is there, the live view
 reads `/api/cameras/{id}/controls` and shows what the camera has: light on/off, pan/tilt arrows (move while pressed),
-saved positions, default position and routines (`camera/LiveControls.kt`, POST `/api/cameras/{id}/{ptz|light|preset|patrol|guard}`). API (`camera/BridgeApi.kt`, reference in the bridge's
+the default position (set here, go back to it, automatic return and its delay) and auto-tracking when the bridge can
+switch it (`camera/LiveControls.kt`, POST `/api/cameras/{id}/{ptz|light|guard|track}`). A live view stops by itself after
+5 minutes, with a button to resume. The clock icon opens the cameras' journal (`GET /api/journal`): who watched, talked,
+moved a camera or switched something, and the health alerts. API (`camera/BridgeApi.kt`, reference in the bridge's
 README): `GET /api/cameras`, `/api/cameras/{id}/events`, `/media/<path>` (Range), `/api/cameras/{id}/live.mp4?stream=main|sub`.
+
+## Guest mode
+
+A switch on the login screen and in Settings (`GuestMode.kt`), for someone who only needs the cameras: no Somfy account,
+so no alarm page, no background service and no notification; the widget and the car tiles are disabled. What is left is
+the live view with pan/tilt, "back to the default position", light and talk, without clips or motion sensor. The app only
+hides the rest: the bridge refuses it to its guest login (`BRIDGE_GUEST_USERNAME`, see its README), which is the login
+to type on that phone. "Tester la connexion" says which kind of login it is. Give that phone its own Cloudflare service
+token, so it can be revoked alone.
 
 ## In the car (Android Auto)
 

@@ -23,6 +23,7 @@ sealed interface Playing {
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as CerbereApp
     val bridge get() = app.bridge
+    val guest get() = app.guest.on
 
     var cameras by mutableStateOf<List<Camera>>(emptyList())
         private set
@@ -51,6 +52,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val list = bridge.cameras()
                 cameras = list
+                if (guest) { clips = emptyMap(); return@launch } // the bridge refuses them
                 val loaded = mutableMapOf<String, List<Clip>>()
                 list.forEach { cam ->
                     loaded[cam.id] = runCatching { bridge.clips(cam.id, PAGE) }

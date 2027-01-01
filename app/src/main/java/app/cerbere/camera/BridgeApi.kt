@@ -34,14 +34,16 @@ data class Clip(val id: String, val time: Instant, val photo: String?, val video
 /** Live view: fragmented MP4 streamed by the bridge, always [stream] "main" (full quality). */
 data class LiveStream(val path: String, val stream: String)
 
-data class Preset(val id: Int, val name: String)
-data class Patrol(val id: Int, val name: String)
-data class Guard(val enabled: Boolean, val timeout: Int)
+/** The default position: the camera goes back to it by itself after [timeout] s when [enabled]. Not [valid]: never set. */
+data class Guard(val enabled: Boolean, val timeout: Int, val valid: Boolean)
+
+/** Auto-tracking; not [supported] when the camera (or neolink, for a battery one) does not offer the switch. */
+data class Track(val supported: Boolean, val on: Boolean)
 
 /** What a camera can do, read once it is awake (during a live view). [online] false = asleep, ask again. */
 data class Controls(
     val online: Boolean, val ptz: Boolean, val light: Boolean?, val lightSupported: Boolean, val talk: Boolean,
-    val presets: List<Preset>, val patrols: List<Patrol>, val guard: Guard?,
+    val guard: Guard?,
 )
 
 /**
@@ -140,23 +142,26 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
 
     suspend fun controls(cameraId: String): Controls {
         val o = JSONObject(getText("/api/cameras/${enc(cameraId)}/controls", slow = true))
-        fun <T> list(key: String, make: (Int, String) -> T): List<T> {
-            val arr = o.optJSONArray(key) ?: return emptyList()
-            return (0 until arr.length()).map { arr.getJSONObject(it) }.map { make(it.getInt("id"), it.optString("name")) }
-        }
         val light = o.optJSONObject("light")
         val guard = o.optJSONObject("guard")
         return Controls(
             online = o.optBoolean("online", true), ptz = o.optBoolean("ptz"),
             light = light?.let { if (it.isNull("on")) null else it.optBoolean("on") }, lightSupported = light != null,
             talk = o.optBoolean("talk"),
-            presets = list("presets") { id, name -> Preset(id, name) },
-            patrols = list("patrols") { id, name -> Patrol(id, name) },
-            guard = guard?.let { Guard(it.optBoolean("enabled"), it.optInt("timeout", 60)) },
+            guard = guard?.let { Guard(it.optBoolean("enabled"), it.optInt("timeout", 60), it.optBoolean("valid", true)) },
         )
     }
 
-    /** POST /api/cameras/{id}/{action} with a JSON body: ptz, light, preset, patrol, guard. */
+    suspend fun track(cameraId: String): Track =
+        JSONObject(getText("/api/cameras/${enc(cameraId)}/track", slow = true)).let { Track(it.optBoolean("supported"), it.optBoolean("on")) }
+
+    /** The cameras' journal, newest first. Next page: pass the last [JournalEntry.id] as [before]. */
+    suspend fun journal(limit: Int, before: Long? = null): List<JournalEntry> {
+        val arr = JSONObject(getText("/api/journal?limit=$limit" + (before?.let { "&before=$it" } ?: ""))).getJSONArray("entries")
+        return (0 until arr.length()).map { JournalEntry.parse(arr.getJSONObject(it)) }
+    }
+
+    /** POST /api/cameras/{id}/{action} with a JSON body: ptz, light, guard, track. */
     suspend fun command(cameraId: String, action: String, body: JSONObject) {
         postJson("/api/cameras/${enc(cameraId)}/$action", body, slow = true)
     }
@@ -216,8 +221,25 @@ class BridgeApi(base: OkHttpClient, private val config: () -> BridgeConfig) {
     }
 
     /** The settings' "Tester la connexion": one full round trip (DNS, Cloudflare, bridge login, JSON), explained. */
-    suspend fun test(): String {
+    suspend fun test(guest: Boolean): String {
         val list = cameras()
+        // Which rights this login has: a mix-up between the two is invisible otherwise. Null: a bridge from before guests.
+        val role = try {
+            JSONObject(getText("/api/me")).optString("role")
+        } catch (e: BridgeException) {
+            if (e.code == 404) null else throw e
+        }
+        val account = when {
+            role == "guest" && !guest -> "\nAttention : c'est le compte invité, les clips et les réglages seront refusés."
+            role == "guest" -> "\nCompte invité ✓"
+            guest && role == "admin" -> "\nAttention : c'est un compte administrateur. Mets ici le compte invité du bridge."
+            guest -> "\nAttention : le bridge est trop ancien pour limiter un invité, mets à jour son conteneur."
+            else -> ""
+        }
+        return cameraCount(list) + account
+    }
+
+    private fun cameraCount(list: List<Camera>): String {
         return when (list.size) {
             0 -> "Connexion OK, mais aucune caméra sur le bridge"
             1 -> "Connexion OK : 1 caméra (${list[0].name})"

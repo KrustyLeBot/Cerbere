@@ -167,8 +167,17 @@ class Neolink {
       doorbell: Boolean(f.doorbell),
       presets: ((presets && presets.presets) || []).map((p) => ({ id: p.id, name: p.name })),
       patrols: ((extras && extras.patrols) || []).map((p) => ({ id: p.id, name: p.name })),
-      guard: extras && extras.guard ? { enabled: Boolean(extras.guard.enabled), timeout: extras.guard.timeout ?? null } : null,
+      guard: extras && extras.guard ? { enabled: Boolean(extras.guard.enabled), timeout: extras.guard.timeout ?? null, valid: extras.guard.valid !== false } : null,
     };
+  }
+
+  // Auto-tracking (the camera turns to follow what it detects): { supported, on }.
+  // neolink reads and switches it through the camera's HTTP API only, which
+  // battery cameras do not have: those answer supported false for now.
+  async track(camera) {
+    const res = await this.request('GET', `/api/cameras/${encodeURIComponent(camera)}/httpfeatures`);
+    const on = res.status === 200 && res.data ? res.data.autoTrack : null;
+    return typeof on === 'boolean' ? { supported: true, on } : { supported: false, on: null };
   }
 
   // Runs `fn` with the camera awake. A battery camera asleep has no session in
@@ -333,6 +342,7 @@ class Neolink {
       case 'preset': return this.request('POST', `${base}/ptzpreset`, body);
       case 'patrol': return this.request('POST', `${base}/extras/patrol`, body);
       case 'guard': return this.request('POST', `${base}/extras/guard`, body);
+      case 'track': return this.request('POST', `${base}/autotrack`, body);
       case 'light': {
         // the floodlight is switched through the LED state; a white LED has its own call
         const caps = await this.request('GET', `${base}/capabilities`);

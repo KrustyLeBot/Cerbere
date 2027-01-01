@@ -212,7 +212,7 @@ test('controls: read from neolink, commands checked then relayed', async () => {
   const controls = await (await fetch(`${base}/api/cameras/floodlight/controls`, { headers: { Authorization: AUTH } })).json();
   assert.deepEqual(controls, {
     online: true, ptz: true, light: { on: false }, talk: true, doorbell: false,
-    presets: [{ id: 1, name: 'Gauche' }], patrols: [{ id: 0, name: 'Ronde' }], guard: { enabled: true, timeout: 60 },
+    presets: [{ id: 1, name: 'Gauche' }], patrols: [{ id: 0, name: 'Ronde' }], guard: { enabled: true, timeout: 60, valid: true },
   });
   const asleep = await (await fetch(`${base}/api/cameras/sleepy/controls`, { headers: { Authorization: AUTH } })).json();
   assert.equal(asleep.online, false);
@@ -381,5 +381,103 @@ test('alarm app: level + profiles, test notification on the event stream, backlo
   const cameras = await (await fetch(`${base}/api/cameras`, { headers: { Authorization: AUTH } })).json();
   assert.deepEqual(cameras.cameras[0].profile.notify, 'always');
   ws.close();
+  await api.close();
+});
+
+test('guest login: live, moves, light and talk only; the journal tells the admin', async () => {
+  const { Neolink } = require('../src/neolink');
+  const { Journal } = require('../src/journal');
+  const fake = await fakeNeolink();
+  const neolink = new Neolink({ url: fake.url, username: 'user', password: 'pw' });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rlb-guest-'));
+  const htFile = path.join(root, 'htpasswd');
+  // a user of the file with the guest's name must not become an admin
+  fs.writeFileSync(htFile, `user:${bcrypt.hashSync('secret', 4)}\nguest:${bcrypt.hashSync('other', 4)}\n`);
+  const htpasswd = new Htpasswd(htFile, null, { user: 'guest', password: 'visit' });
+  const shot = { time: 1234, jpeg: Buffer.from([0xff, 0xd8, 1]) };
+  const previews = { get: () => shot, watch: () => () => {} };
+  const file = path.join(root, 'journal.json');
+  const journal = new Journal({ file });
+  const { api, base } = await setup({ neolink, htpasswd, previews, journal, guestLiveMs: 400 });
+  const basic = (u, p) => `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}`;
+  const guest = { Authorization: basic('guest', 'visit') };
+  const get = (p, headers = guest) => fetch(`${base}${p}`, { headers, redirect: 'manual' });
+  const post = (p, body, headers = guest) => fetch(`${base}${p}`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  assert.equal((await get('/api/cameras', { Authorization: basic('guest', 'other') })).status, 401);
+  assert.deepEqual(await (await get('/api/me')).json(), { user: 'guest', role: 'guest' });
+  assert.deepEqual(await (await get('/api/me', { Authorization: AUTH })).json(), { user: 'user', role: 'admin' });
+
+  // the list holds nothing of the detections; the picture is the live feed's
+  const { cameras } = await (await get('/api/cameras')).json();
+  assert.deepEqual(Object.keys(cameras[0]).sort(), ['asleep', 'battery', 'charging', 'id', 'live', 'name', 'online', 'snapshot', 'snapshotAt']);
+  assert.equal(cameras[0].snapshot, '/api/cameras/floodlight/preview.jpg?t=1234');
+  assert.equal((await get(cameras[0].snapshot)).status, 200);
+  const controls = await (await get('/api/cameras/floodlight/controls')).json();
+  assert.deepEqual([controls.ptz, controls.presets, controls.patrols], [true, [], []]);
+
+  const admin = { Authorization: AUTH };
+  const { events } = await (await get('/api/cameras/floodlight/events', admin)).json();
+  for (const p of [events[0].photo, events[0].video, '/', '/api/cameras/floodlight/events', '/api/cameras/floodlight/pir', '/api/cameras/floodlight/track',
+    '/api/guard', '/api/notifications', '/api/log', '/api/journal', '/api/cameras/floodlight/%70ir', '/media%2Ffloodlight']) {
+    assert.equal((await get(p)).status, 403, p);
+  }
+  for (const [p, body] of [['pir', { enabled: false }], ['track', { on: true }], ['preset', { id: 1 }], ['patrol', { id: 0, run: true }], ['test', {}],
+    ['guard', { action: 'set' }], ['guard', { enabled: false }], ['guard', { action: 'go', timeout: 10 }]]) {
+    assert.equal((await post(`/api/cameras/floodlight/${p}`, body)).status, 403, `${p} ${JSON.stringify(body)}`);
+  }
+  assert.equal((await post('/api/guard', { level: 'disarmed' })).status, 403);
+  assert.equal((await post('/api/health/check', {})).status, 403);
+  assert.deepEqual(fake.state.posts, []); // none reached the camera
+  const login = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ username: 'guest', password: 'visit' }), redirect: 'manual' });
+  assert.equal(login.status, 401);
+  assert.equal(login.headers.get('set-cookie'), null);
+  const code = await new Promise((resolve) => {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/api/events`, { headers: guest });
+    ws.on('unexpected-response', (req, res) => { resolve(res.statusCode); req.destroy(); });
+    ws.on('open', () => resolve('open'));
+    ws.on('error', () => {});
+  });
+  assert.equal(code, 403);
+
+  assert.equal((await post('/api/cameras/floodlight/ptz', { command: 'left' })).status, 200);
+  assert.equal((await post('/api/cameras/floodlight/ptz', { command: 'stop' })).status, 200);
+  assert.equal((await post('/api/cameras/floodlight/ptz', { command: 'up' })).status, 200);
+  assert.equal((await post('/api/cameras/floodlight/light', { on: true })).status, 200);
+  assert.equal((await post('/api/cameras/floodlight/guard', { action: 'go' })).status, 200);
+  // the live view works, and the bridge ends it at the limit
+  const live = await get('/api/cameras/floodlight/live.mp4');
+  assert.equal(live.status, 200);
+  assert.deepEqual([...new Uint8Array(await live.arrayBuffer())], [1, 2, 3, 4, 5]);
+  // talk
+  await new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/api/cameras/floodlight/talk`, { headers: guest });
+    ws.on('open', () => { ws.send(JSON.stringify({ sampleRate: 16000 })); ws.send(Buffer.from([9]), { binary: true }); });
+    ws.on('close', resolve);
+    ws.on('error', reject);
+  });
+  // auto-tracking: not offered by this camera; the setting alone never sends `action`
+  assert.deepEqual(await (await get('/api/cameras/floodlight/track', admin)).json(), { supported: false, on: null });
+  assert.equal((await post('/api/cameras/floodlight/track', { on: true }, admin)).status, 200);
+  assert.equal((await post('/api/cameras/floodlight/guard', { enabled: true, timeout: 30 }, admin)).status, 200);
+  assert.deepEqual(fake.state.posts.slice(-2), [['/autotrack', { on: true }], ['/extras/guard', { enabled: true, timeout: 30 }]]);
+
+  const { entries } = await (await get('/api/journal', admin)).json();
+  assert.deepEqual(entries.map((e) => [e.user, e.guest, e.action, e.value]), [
+    ['user', false, 'home_return', true], ['user', false, 'track', true], ['guest', true, 'talk', undefined], ['guest', true, 'live', undefined],
+    ['guest', true, 'home', undefined], ['guest', true, 'light', true], ['guest', true, 'move', undefined],
+  ]);
+  assert.equal(entries[3].open, undefined);
+  assert.equal(typeof entries[3].seconds, 'number');
+  const page = await (await get(`/api/journal?limit=2&before=${entries[1].id}`, admin)).json();
+  assert.deepEqual(page.entries.map((e) => e.id), [entries[2].id, entries[3].id]);
+  journal.begin('floodlight', { name: 'user', guest: false }, 'live');
+  journal.flush();
+  const again = new Journal({ file });
+  assert.equal(again.list()[0].open, undefined);
+  assert.equal(again.list().length, 8);
+  assert.ok(again.add('floodlight', null, 'reachable').id > entries[0].id + 1);
+  fake.close();
   await api.close();
 });

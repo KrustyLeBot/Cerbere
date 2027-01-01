@@ -24,12 +24,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var showSettings by mutableStateOf(false)
 
+    /** The cameras' journal, over the Caméras tab. */
+    var showJournal by mutableStateOf(false)
+
     /** 0 = Alarme, 1 = Caméras. */
     var tab by mutableIntStateOf(0)
 
     /** A camera notification was tapped: camera id and event id (null: just show the cameras). */
     var openRequest by mutableStateOf<Pair<String, String?>?>(null)
 
+    val guest get() = app.guest
     val bridgeConfig get() = app.bridgeConfig
     val bridge get() = app.bridge
 
@@ -78,6 +82,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         GuardService.stop(app)
         app.alarm.logout()
         showSettings = false
+    }
+
+    fun setGuest(on: Boolean) {
+        app.guest.set(on)
+        showJournal = false
+        if (!on) { showSettings = false; tab = 0 }
     }
 
     // --- alarm ---

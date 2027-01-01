@@ -23,6 +23,7 @@ const { startApi } = require('./api');
 const { Neolink } = require('./neolink');
 const { Guard } = require('./guard');
 const { Previews } = require('./previews');
+const { Journal } = require('./journal');
 const { version } = require('../package.json');
 
 const config = {
@@ -34,10 +35,16 @@ const config = {
   // admin account all use it. auth/htpasswd can add more users to the bridge.
   username: (process.env.BRIDGE_USERNAME || '').trim() || null,
   password: process.env.BRIDGE_PASSWORD || null,
+  // Optional second login with reduced rights (live view, pan/tilt, light, talk), enforced in api.js.
+  guestUsername: (process.env.BRIDGE_GUEST_USERNAME || '').trim() || null,
+  guestPassword: process.env.BRIDGE_GUEST_PASSWORD || null,
 };
 
 async function main() {
-  const htpasswd = new Htpasswd(config.htpasswdFile, { user: config.username, password: config.password });
+  const htpasswd = new Htpasswd(
+    config.htpasswdFile, { user: config.username, password: config.password }, { user: config.guestUsername, password: config.guestPassword },
+  );
+  if (htpasswd.guest) log.info('bridge', `guest login "${htpasswd.guest.user}" enabled`);
   if (!htpasswd.hasUsers()) {
     log.error('bridge', `no login: set BRIDGE_USERNAME / BRIDGE_PASSWORD (or users in ${config.htpasswdFile}), every request is refused until then`);
   }
@@ -59,6 +66,7 @@ async function main() {
   const previews = new Previews({
     neolink, dir: stateFile ? path.join(stateDir, 'previews') : null, skip: (camera) => guard.desired(camera).privacy === true,
   });
+  const journal = new Journal({ file: stateFile ? path.join(stateDir, 'journal.json') : null });
   if (neolink) {
     neolink.onAwake = (camera) => previews.onAwake(camera);
     // neolink's cameras are cameras of the bridge too, even with no FTP folder
@@ -71,7 +79,7 @@ async function main() {
     setInterval(() => neolink.status().catch(() => {}), 5 * 60 * 1000).unref();
   }
   guard.start();
-  const api = await startApi({ port: config.httpPort, htpasswd, library, version, neolink, guard, previews });
+  const api = await startApi({ port: config.httpPort, htpasswd, library, version, neolink, guard, previews, journal });
 
   log.info('bridge', `reolink-bridge ${version} up, reading ${path.resolve(config.camerasDir)}`);
 
@@ -80,6 +88,7 @@ async function main() {
     library.stop();
     guard.stop();
     await Promise.race([api.close(), new Promise((r) => setTimeout(r, 3000))]);
+    journal.flush(); // after the close: it ends the live views in it
     process.exit(0);
   };
   process.on('SIGTERM', () => stop('SIGTERM'));

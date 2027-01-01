@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -91,6 +92,7 @@ fun CameraScreen(main: MainViewModel, vm: CameraViewModel = viewModel()) {
     Scaffold(
         topBar = {
             SuiteTopBar("Caméras") {
+                if (!vm.guest) IconButton(onClick = { main.showJournal = true }) { Icon(Icons.Default.History, "Journal") }
                 IconButton(onClick = { vm.refresh() }) { Icon(Icons.Default.Refresh, "Actualiser") }
                 IconButton(onClick = { main.showSettings = true }) { Icon(Icons.Default.Settings, "Paramètres") }
             }
@@ -133,7 +135,7 @@ fun CameraScreen(main: MainViewModel, vm: CameraViewModel = viewModel()) {
             }
         }
     }
-    vm.playing?.let { BridgePlayerDialog(it, vm.bridge, onDismiss = { vm.closePlayer() }) }
+    vm.playing?.let { BridgePlayerDialog(it, vm.bridge, guest = vm.guest, onDismiss = { vm.closePlayer() }) }
 }
 
 private val CARD_MIN_WIDTH = 360.dp
@@ -142,9 +144,11 @@ private val CARD_MIN_WIDTH = 360.dp
 private fun CameraCard(cam: Camera, vm: CameraViewModel, ratio: Float, modifier: Modifier) {
     val clips = vm.clips[cam.id].orEmpty()
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.extraLarge, modifier = modifier) {
-        Column(Modifier.padding(bottom = 10.dp)) {
+        Column(Modifier.padding(bottom = if (vm.guest) 0.dp else 10.dp)) {
             Preview(cam, vm.bridge, Modifier.fillMaxWidth().aspectRatio(ratio)) { vm.live(cam) }
-            if (clips.isEmpty()) {
+            if (vm.guest) {
+                // the live view only
+            } else if (clips.isEmpty()) {
                 Text(
                     "Aucun clip.", Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

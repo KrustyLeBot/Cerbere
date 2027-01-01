@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ZoomOutMap
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -58,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +69,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -94,16 +97,19 @@ import java.util.Locale
 /**
  * Full-screen player for a clip (plain MP4 with Range, starts at once) or the live view (the bridge's fragmented MP4).
  * Requests go through the bridge client, so the Cloudflare headers and the bridge login are on every request.
+ * A live view stops by itself after [LIVE_MAX_MS]: a forgotten one would empty a battery camera. "Reprendre" starts it again.
  * Pinch to zoom (up to 6×) and drag to pan; the camera button saves the current picture to the gallery.
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) {
+fun BridgePlayerDialog(playing: Playing, api: BridgeApi, guest: Boolean, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val live = playing is Playing.LivePlay
-    var error by remember(playing) { mutableStateOf<String?>(null) }
-    var buffering by remember(playing) { mutableStateOf(true) }
-    var firstFrame by remember(playing) { mutableStateOf<String?>(null) }
+    var session by remember(playing) { mutableIntStateOf(0) } // one more for each "Reprendre"
+    var stopped by remember(playing, session) { mutableStateOf<String?>(null) }
+    var error by remember(playing, session) { mutableStateOf<String?>(null) }
+    var buffering by remember(playing, session) { mutableStateOf(true) }
+    var firstFrame by remember(playing, session) { mutableStateOf<String?>(null) }
     var view by remember { mutableStateOf<PlayerView?>(null) }
     var scale by remember(playing) { mutableFloatStateOf(1f) }
     var offset by remember(playing) { mutableStateOf(Offset.Zero) }
@@ -112,7 +118,7 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
         is Playing.LivePlay -> "${playing.title} · direct"
     }
 
-    val player = remember(playing) {
+    val player = remember(playing, session) {
         val openedAt = SystemClock.elapsedRealtime()
         val factory = DefaultMediaSourceFactory(OkHttpDataSource.Factory(api.client))
         val load = if (live) {
@@ -129,7 +135,10 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
             // Always the main (full quality) stream, never a silent switch to the low one: if this phone can't decode it, say so.
             val unsupported = "Ce téléphone ne sait pas décoder la vidéo de cette caméra (codec non pris en charge)"
             addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
+                override fun onPlaybackStateChanged(state: Int) {
+                    buffering = state == Player.STATE_BUFFERING
+                    if (live && state == Player.STATE_ENDED && stopped == null) stopped = "Le direct s'est arrêté."
+                }
                 override fun onRenderedFirstFrame() {
                     if (firstFrame == null) firstFrame = "Première image en %.1f s".format((SystemClock.elapsedRealtime() - openedAt) / 1000.0)
                 }
@@ -169,6 +178,13 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
         (playing as? Playing.LivePlay)?.let { p -> TalkSession(api, p.camera.id) { on, err -> talking = on; if (err != null) talkError = err } }
     }
     DisposableEffect(talk) { onDispose { talk?.stop() } }
+    if (live) LaunchedEffect(player) {
+        delay(LIVE_MAX_MS)
+        if (error != null) return@LaunchedEffect
+        stopped = "Direct coupé après ${LIVE_MAX_MS / 60_000} minutes, pour économiser la batterie."
+        talk?.stop()
+        player.stop() // closes the stream: the camera can sleep again
+    }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { talkError = null; talk?.start() } else talkError = "Micro refusé : autorise-le dans les réglages d'Android"
     }
@@ -182,7 +198,7 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
     }
 
     // Light, arrows, positions: only in the live view, once the picture is there (the camera is awake then).
-    val controls = (playing as? Playing.LivePlay)?.let { rememberLiveControls(api, it.camera.id, ready = firstFrame != null) }
+    val controls = (playing as? Playing.LivePlay)?.let { rememberLiveControls(api, it.camera.id, ready = firstFrame != null, guest = guest) }?.takeIf { stopped == null }
 
     // Apply zoom and pan to the video surface only, so the clip controls stay put.
     LaunchedEffect(view, scale, offset) {
@@ -226,13 +242,25 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
                     if (live && firstFrame == null) Text("Réveil de la caméra…", color = Color.White, modifier = Modifier.padding(top = 12.dp))
                 }
             }
+            stopped?.let {
+                Column(
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).padding(24.dp),
+                    Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+                ) {
+                    Text(it, color = Color.White, textAlign = TextAlign.Center)
+                    Button(onClick = { session++ }) { Text("Reprendre") }
+                }
+            }
             error?.let { Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).padding(24.dp)) }
             Column(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 16.dp, top = 12.dp)) {
                 Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium)
                 firstFrame?.let { Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall) }
                 if (talking) Text("Micro ouvert : la caméra t'entend", color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelMedium)
                 talkError?.let { Text(it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelMedium) }
-                if (controls != null) PirRow(controls)
+                if (controls != null && !guest) {
+                    PirRow(controls)
+                    TrackRow(controls)
+                }
                 controls?.message?.let { Text(it, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium) }
             }
             IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 8.dp)) {
@@ -240,31 +268,38 @@ fun BridgePlayerDialog(playing: Playing, api: BridgeApi, onDismiss: () -> Unit) 
             }
             if (!live) ClipBar(player, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 12.dp))
             if (controls != null) PtzPad(controls, Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 16.dp, bottom = 16.dp))
-            Row(
+            if (stopped == null) Column(
                 Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = if (live) 24.dp else 96.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.End,
             ) {
-                if (scale > 1f) {
-                    FilledTonalIconButton(onClick = { scale = 1f; offset = Offset.Zero }) { Icon(Icons.Default.ZoomOutMap, "Taille normale") }
+                // Two rows: on one, the buttons would run into the arrows on a phone.
+                if (controls != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HomeButton(controls)
+                    if (!guest) HomeSettingsButton(controls)
                 }
-                if (controls != null) {
-                    LightButton(controls)
-                    PositionsButton(controls)
-                }
-                if (talk != null) {
-                    FilledTonalIconButton(
-                        onClick = { toggleTalk() },
-                        colors = if (talking) IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color(0xFFE53935), contentColor = Color.White)
-                        else IconButtonDefaults.filledTonalIconButtonColors(),
-                    ) { Icon(if (talking) Icons.Default.Mic else Icons.Default.MicOff, if (talking) "Couper le micro" else "Parler") }
-                }
-                FilledTonalIconButton(onClick = { snapshot(context, view, playing.title) }, enabled = firstFrame != null) {
-                    Icon(Icons.Default.PhotoCamera, "Prendre une photo")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (scale > 1f) {
+                        FilledTonalIconButton(onClick = { scale = 1f; offset = Offset.Zero }) { Icon(Icons.Default.ZoomOutMap, "Taille normale") }
+                    }
+                    if (controls != null) LightButton(controls)
+                    if (talk != null) {
+                        FilledTonalIconButton(
+                            onClick = { toggleTalk() },
+                            colors = if (talking) IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color(0xFFE53935), contentColor = Color.White)
+                            else IconButtonDefaults.filledTonalIconButtonColors(),
+                        ) { Icon(if (talking) Icons.Default.Mic else Icons.Default.MicOff, if (talking) "Couper le micro" else "Parler") }
+                    }
+                    FilledTonalIconButton(onClick = { snapshot(context, view, playing.title) }, enabled = firstFrame != null) {
+                        Icon(Icons.Default.PhotoCamera, "Prendre une photo")
+                    }
                 }
             }
         }
     }
 }
+
+/** How long a live view runs unattended. The bridge cuts a guest's a little later (GUEST_LIVE_MS in its api.js). */
+private const val LIVE_MAX_MS = 5 * 60_000L
 
 /**
  * Play/pause, position and a bar to drag anywhere in the clip. While dragging, the picture follows the finger

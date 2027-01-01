@@ -115,6 +115,7 @@ fun LoginScreen(vm: MainViewModel) {
                 )
                 SettingsHint("Le mot de passe reste chiffré sur ce téléphone et ne sert qu'à Somfy.")
             }
+            GuestModeCard(vm)
         }
     }
     if (vm.sitesToPick.isNotEmpty()) {

@@ -38,7 +38,9 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import app.cerbere.ui.CameraScreen
 import app.cerbere.ui.CerbereTheme
+import app.cerbere.ui.GuestSettingsScreen
 import app.cerbere.ui.HomeScreen
+import app.cerbere.ui.JournalScreen
 import app.cerbere.ui.LoginScreen
 import app.cerbere.ui.SettingsScreen
 
@@ -53,9 +55,12 @@ class MainActivity : ComponentActivity() {
             CerbereTheme {
                 val state by vm.alarm.collectAsState()
                 BackHandler(enabled = vm.showSettings) { vm.showSettings = false }
+                BackHandler(enabled = vm.showJournal && !vm.showSettings) { vm.showJournal = false }
                 when {
+                    vm.guest.on -> if (vm.showSettings) GuestSettingsScreen(vm) else CameraScreen(vm)
                     !state.loggedIn -> LoginScreen(vm)
                     vm.showSettings -> SettingsScreen(vm, state)
+                    vm.showJournal -> JournalScreen(vm)
                     else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                         val content: @Composable () -> Unit = { if (vm.tab == 0) HomeScreen(vm, state) else CameraScreen(vm) }
                         if (maxWidth >= 600.dp && maxWidth > maxHeight) {
@@ -94,11 +99,13 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent?) {
         if (intent?.getBooleanExtra(TriggerNotifications.EXTRA_ALARM, false) == true) {
             vm.showSettings = false
+            vm.showJournal = false
             vm.tab = 0
             intent.removeExtra(TriggerNotifications.EXTRA_ALARM)
         }
         val camera = intent?.getStringExtra(CameraNotifications.EXTRA_CAMERA) ?: return
         vm.showSettings = false
+        vm.showJournal = false
         vm.tab = 1
         vm.openRequest = camera to intent.getStringExtra(CameraNotifications.EXTRA_EVENT)
         intent.removeExtra(CameraNotifications.EXTRA_CAMERA) // not again on a rotation
